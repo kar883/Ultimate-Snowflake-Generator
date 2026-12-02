@@ -34,6 +34,7 @@ export function hashConfig(config: any): string {
     bevelAmount: config.bevelAmount,
     bevelSegments: config.bevelSegments,
     slotEnabled: config.slotEnabled,
+    slotBridgesEnabled: config.slotBridgesEnabled !== false,
     manifoldExact: config.manifoldExact ?? false,
     slotLength: config.slotLength,
     slotWidth: config.slotWidth,

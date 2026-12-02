@@ -32,6 +32,8 @@ import { getApiKey, loadAiScope, type AiScopeConfig } from './components/Shortcu
 import {
   type ShapeInstance2D,
   type SlotProfile2D,
+  type BridgeEdgeProfile,
+  createContactBridgeGeometry,
   createSlotProfileOutline,
   manifoldFilletPrism,
   manifoldProfileCutAndExtrude,
@@ -39,6 +41,7 @@ import {
   manifoldSubtract,
   manifoldUnionAndExtrudeShapeInstances,
   manifoldUnionGeometries,
+  manifoldUnionShapeInstances2D,
   normalizeManifoldGeometry,
 } from './manifoldCSG';
 import { getTopologyReport, surgicalSlotRepair } from './surgicalSlotRepair';
@@ -55,7 +58,7 @@ import { clearSlotCache } from './slotGeometryCache';
 import { improvedSlotCutCache } from './improvedSlotCache';
 
 const MAX_HISTORY = 50;
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const hubFilletInfoCache = new Map<string, { applied: number; by: 'depth' | 'wall' | null }>();
 const APP_DEBUG = false;
 // Bump when mesh generation logic changes (slot geometry, CSG sequencing, etc.)
@@ -1042,8 +1045,7 @@ const getEffectiveBridgeManualWidth = (
   return layer.slotBridgeManualWidth ?? 6;
 };
 
-const SLOT_BRIDGE_RULE_VERSION = 'slot-bridge-phase1-structural-width';
-const BRIDGE_CONTACT_OVERLAP_MM = 2;
+const SLOT_BRIDGE_RULE_VERSION = 'slot-bridge-edge-profile-v3';
 const AUTO_BRIDGE_WIDTH_EXTRA = 1.5;
 const MIN_STRUCTURAL_BRIDGE_RESIDUAL_MM = 3;
 const PAIRED_CUT_BRIDGE_WIDTH_BOOST = 0.5;
@@ -1696,11 +1698,10 @@ const createAngledSlotCuttersForLayer = (
 };
 
 /**
- * Create full-length bridge planes positioned at the same angles as slot cutters.
- * These bridges will be unioned into the layer geometry before slot cutting,
- * so the slot cutters naturally trim them to match the contour and preserve slot width.
+ * Create bridge material between mesh contacts along the slot cutters.
+ * The bridges are unioned into the layer before slot cutting.
  */
-const createBakedBridgePlanesForLayer = (
+const createBakedBridgePlanesForLayer = async (
   layer: LayerConfig,
   layerIndex: number,
   enabledLayers: LayerConfig[],
@@ -1711,8 +1712,9 @@ const createBakedBridgePlanesForLayer = (
   meshMinX: number,
   meshMaxX: number,
   sourceGeoForContact: THREE_ACTUAL.BufferGeometry,
+  edgeProfile: BridgeEdgeProfile,
   modelDiameter = NOMINAL_MODEL_DIAMETER
-): THREE_ACTUAL.BufferGeometry[] => {
+): Promise<THREE_ACTUAL.BufferGeometry[]> => {
   if (!config.slotEnabled || config.slotBridgesEnabled === false || !layer.slotBridgeEnabled) return [];
 
   const widthAdjustmentPerSide = layer.slotWidthOffset ?? 0;
@@ -1755,154 +1757,34 @@ const createBakedBridgePlanesForLayer = (
   const baseSlotLength = Math.max(drawLength, config.automaticSlotLength === false ? 0 : measuredRearReach) + mateOverlap;
   const mainSlotLength = Math.max(drawLength, config.automaticSlotLength === false ? 0 : measuredForwardReach) + mateOverlap;
 
-  const bridgeGeometries: THREE_ACTUAL.BufferGeometry[] = [];
+  const bridgeRequests: Array<{
+    rotation: number; start: number; end: number; y: number; width: number; height: number;
+    edgeProfile: BridgeEdgeProfile;
+  }> = [];
+  const createBridgeGeometries = async () => {
+    const geometries: THREE_ACTUAL.BufferGeometry[] = [];
+    try {
+      for (const request of bridgeRequests) {
+        const geometry = await createContactBridgeGeometry(
+          sourceGeoForContact, request.rotation, request.start, request.end,
+          request.y, request.width, request.height, request.edgeProfile,
+        );
+        if (geometry) {
+          geometry.translate(0, 0, centerZ);
+          geometries.push(geometry);
+        }
+      }
+      return geometries;
+    } catch (error) {
+      geometries.forEach((geometry) => geometry.dispose());
+      throw error;
+    }
+  };
   const seenBridgePlanes = new Set<string>();
   let tiltBridgeDebugCount = 0;
-  const sourcePositions = sourceGeoForContact.getAttribute('position');
-  const createContourFootprint = (
-    rotZDeg: number,
-    centerX: number,
-    runStart: number,
-    runEnd: number,
-    yOffset: number,
-    width: number
-  ): THREE_ACTUAL.Shape | null => {
-    if (!sourcePositions || sourcePositions.count < 3) return null;
-
-    const theta = (rotZDeg * Math.PI) / 180;
-    const cosTheta = Math.cos(theta);
-    const sinTheta = Math.sin(theta);
-    const rowCount = 5;
-    const rowYs = Array.from({ length: rowCount }, (_, index) =>
-      yOffset - (width / 2) + (width * index) / (rowCount - 1)
-    );
-    const rowMinX = new Array<number>(rowCount).fill(Number.POSITIVE_INFINITY);
-    const rowMaxX = new Array<number>(rowCount).fill(Number.NEGATIVE_INFINITY);
-    const indices = sourceGeoForContact.index;
-    const indexCount = indices?.count ?? sourcePositions.count;
-    const vertexAt = (index: number) => indices ? indices.getX(index) : index;
-    const projectVertex = (index: number): [number, number] => {
-      const vertexIndex = vertexAt(index);
-      const x = sourcePositions!.getX(vertexIndex);
-      const y = sourcePositions!.getY(vertexIndex);
-      return [
-        (x * cosTheta) + (y * sinTheta),
-        (-x * sinTheta) + (y * cosTheta),
-      ];
-    };
-    const clipPolygon = (
-      polygon: Array<[number, number]>,
-      axis: 0 | 1,
-      boundary: number,
-      keepGreater: boolean
-    ): Array<[number, number]> => {
-      const clipped: Array<[number, number]> = [];
-      for (let i = 0; i < polygon.length; i++) {
-        const a = polygon[i];
-        const b = polygon[(i + 1) % polygon.length];
-        const aInside = keepGreater ? a[axis] >= boundary : a[axis] <= boundary;
-        const bInside = keepGreater ? b[axis] >= boundary : b[axis] <= boundary;
-        if (aInside) clipped.push(a);
-        if (aInside !== bInside) {
-          const ratio = (boundary - a[axis]) / (b[axis] - a[axis]);
-          clipped.push([a[0] + (b[0] - a[0]) * ratio, a[1] + (b[1] - a[1]) * ratio]);
-        }
-      }
-      return clipped;
-    };
-
-    for (let triangle = 0; triangle + 2 < indexCount; triangle += 3) {
-      const points = [
-        projectVertex(triangle),
-        projectVertex(triangle + 1),
-        projectVertex(triangle + 2),
-      ];
-      const minY = Math.min(points[0][1], points[1][1], points[2][1]);
-      const maxY = Math.max(points[0][1], points[1][1], points[2][1]);
-      const minX = Math.min(points[0][0], points[1][0], points[2][0]);
-      const maxX = Math.max(points[0][0], points[1][0], points[2][0]);
-      if (maxX < runStart || minX > runEnd || maxY < rowYs[0] || minY > rowYs[rowCount - 1]) continue;
-
-      let clipped = clipPolygon(points, 0, runStart, true);
-      clipped = clipPolygon(clipped, 0, runEnd, false);
-      clipped = clipPolygon(clipped, 1, rowYs[0], true);
-      clipped = clipPolygon(clipped, 1, rowYs[rowCount - 1], false);
-      clipped.forEach(([x, y]) => {
-        const rowPosition = Math.min(rowCount - 1, Math.max(0, (y - rowYs[0]) / width * (rowCount - 1)));
-        [Math.floor(rowPosition), Math.ceil(rowPosition)].forEach((row) => {
-          rowMinX[row] = Math.min(rowMinX[row], x);
-          rowMaxX[row] = Math.max(rowMaxX[row], x);
-        });
-      });
-      for (let row = 0; row < rowCount; row++) {
-        const scanY = rowYs[row];
-        if (scanY < minY - 1e-7 || scanY > maxY + 1e-7) continue;
-        const intersections: number[] = [];
-        for (let edge = 0; edge < 3; edge++) {
-          const a = points[edge];
-          const b = points[(edge + 1) % 3];
-          const dy = b[1] - a[1];
-          if (Math.abs(dy) <= 1e-8) {
-            if (Math.abs(scanY - a[1]) <= 1e-7) intersections.push(a[0], b[0]);
-            continue;
-          }
-          if (scanY >= Math.min(a[1], b[1]) && scanY <= Math.max(a[1], b[1])) {
-            const ratio = (scanY - a[1]) / dy;
-            intersections.push(a[0] + ((b[0] - a[0]) * ratio));
-          }
-        }
-        if (intersections.length < 2) continue;
-        const minX = Math.max(runStart, Math.min(...intersections));
-        const maxX = Math.min(runEnd, Math.max(...intersections));
-        if (minX <= maxX) {
-          rowMinX[row] = Math.min(rowMinX[row], minX);
-          rowMaxX[row] = Math.max(rowMaxX[row], maxX);
-        }
-      }
-    }
-
-    const contactRows = rowMinX.map((minX, row) => Number.isFinite(minX) ? row : -1).filter((row) => row >= 0);
-    if (contactRows.length === 0) return null;
-    const left: THREE_ACTUAL.Vector2[] = [];
-    const right: THREE_ACTUAL.Vector2[] = [];
-    for (let row = 0; row < rowCount; row++) {
-      const nearestRow = contactRows.reduce((nearest, candidate) =>
-        Math.abs(candidate - row) < Math.abs(nearest - row) ? candidate : nearest
-      );
-      const minX = Math.max(runStart, rowMinX[nearestRow] - BRIDGE_CONTACT_OVERLAP_MM);
-      const maxX = Math.min(runEnd, rowMaxX[nearestRow] + BRIDGE_CONTACT_OVERLAP_MM);
-      if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX - minX <= 0.05) continue;
-      left.push(new THREE_ACTUAL.Vector2(minX - centerX, rowYs[row] - yOffset));
-      right.push(new THREE_ACTUAL.Vector2(maxX - centerX, rowYs[row] - yOffset));
-    }
-    if (left.length < 2) return null;
-
-    // Keep XY beveling off this profile so it cannot expand bridge ends past the mesh silhouette.
-    const footprint = new THREE_ACTUAL.Shape();
-    footprint.moveTo(left[0].x, left[0].y);
-    left.slice(1).forEach((point) => footprint.lineTo(point.x, point.y));
-    right.reverse().forEach((point) => footprint.lineTo(point.x, point.y));
-    footprint.closePath();
-    return footprint;
-  };
-  const createBridgePlaneGeometry = (
-    height: number,
-    contourFootprint: THREE_ACTUAL.Shape
-  ): THREE_ACTUAL.BufferGeometry => {
-    const safeHeight = Math.max(0.01, height);
-    const contourGeometry = new THREE_ACTUAL.ExtrudeGeometry(contourFootprint, {
-      depth: safeHeight,
-      bevelEnabled: false,
-      steps: 1,
-      curveSegments: 2,
-    });
-    contourGeometry.translate(0, 0, -safeHeight * 0.5);
-    return contourGeometry;
-  };
 
   /**
-   * Create a full-length bridge plane positioned at the same location as a slot cutter.
-   * Bridge is slightly thicker than the cutter to ensure it survives the cut and remains visible.
+   * Define a bridge run wider than the cutter so it can survive slot cutting.
    */
   const addBridgePlane = (
     nearX: number,
@@ -1937,7 +1819,7 @@ const createBakedBridgePlanesForLayer = (
     const trimmedNearX = clampedRunStart;
     
     // Bridges must have the same full extrusion thickness as the main model.
-    const bridgeHeightZ = Math.max(0.01, config.extrusionDepth);
+    const bridgeHeightZ = Math.max(0.001, depthZ);
     const effectiveSlotWidth = Math.max(0.1, config.slotWidth + localWidthAdjustmentPerSide);
     // Keep automatic bridges consistently wider than their slots, and never let
     // them fall below the cutter thickness or subtraction can erase them entirely.
@@ -1999,22 +1881,16 @@ const createBakedBridgePlanesForLayer = (
     ].join(':');
     if (seenBridgePlanes.has(bridgeKey)) return;
     seenBridgePlanes.add(bridgeKey);
-    // Keep bridge inside the source plane thickness (z-axis) for both sides of slot.
-    const centerX = trimmedNearX + (trimmedLength / 2);
-    const contourFootprint = createContourFootprint(
-      rotZDeg,
-      centerX,
-      clampedRunStart,
-      clampedRunEnd,
-      yOffset,
-      bridgeThicknessMargin
-    );
-    if (!contourFootprint) return;
-    const g = createBridgePlaneGeometry(bridgeHeightZ, contourFootprint);
-    g.translate(centerX, yOffset, 0);
-    g.rotateZ((rotZDeg * Math.PI) / 180);
-    g.translate(0, 0, centerZ);
-    bridgeGeometries.push(g);
+    const edgeSize = Math.min(edgeProfile.size, Math.max(0, (bridgeThicknessMargin - localSlotThickness) / 2 - 0.01));
+    bridgeRequests.push({
+      rotation: rotZDeg, start: clampedRunStart, end: clampedRunEnd,
+      y: yOffset, width: bridgeThicknessMargin, height: bridgeHeightZ,
+      edgeProfile: {
+        ...edgeProfile,
+        size: edgeSize,
+        thickness: edgeProfile.size > 0 ? edgeProfile.thickness * edgeSize / edgeProfile.size : 0,
+      },
+    });
   };
 
   const configuredBridges = getClearanceProtectedBridges(layer, slotThickness)
@@ -2055,7 +1931,7 @@ const createBakedBridgePlanesForLayer = (
         );
       });
     });
-    return bridgeGeometries;
+    return createBridgeGeometries();
   }
 
   if (config.slotMode === '2-plane') {
@@ -2064,7 +1940,7 @@ const createBakedBridgePlanesForLayer = (
     } else if (layerIndex === 1) {
       addBridgePlane(0, drawLength, slotThickness, 270, -(armAngle + 180), 0, true);
     }
-    return bridgeGeometries;
+    return createBridgeGeometries();
   }
 
   if (layerIndex === 0) {
@@ -2083,7 +1959,7 @@ const createBakedBridgePlanesForLayer = (
     if (config.slotMode === '3-plane' && armCount % 2 !== 0) {
       addBridgePlane(-rearMateReach - mateOverlap, rearMateReach + mateOverlap, slotThickness, 120, -armAngle, 0, true);
     }
-    return bridgeGeometries;
+    return createBridgeGeometries();
   }
 
   if (layerIndex === 1) {
@@ -2151,7 +2027,7 @@ const createBakedBridgePlanesForLayer = (
       crossTipInWidthAdjustmentPerSide,
       crossTipInManualBridgeWidth ?? undefined
     );
-    return bridgeGeometries;
+    return createBridgeGeometries();
   }
 
   if (layerIndex === 2) {
@@ -2223,10 +2099,10 @@ const createBakedBridgePlanesForLayer = (
       tiltExtensionWidthAdjustmentPerSide,
       tiltExtensionManualBridgeWidth ?? undefined
     );
-    return bridgeGeometries;
+    return createBridgeGeometries();
   }
 
-  return bridgeGeometries;
+  return createBridgeGeometries();
 };
 
 const isManualSlotBridgeToggleOnlyChange = (prevConfig: SnowflakeConfig, nextConfig: SnowflakeConfig): boolean => {
@@ -2296,7 +2172,7 @@ const applyWatertightSlotCuts = async (
   enabledLayers: LayerConfig[],
   config: SnowflakeConfig,
   bevelPerSide: number,
-  options?: {
+  options: {
     baseIsManifold?: boolean;
     preferWorker?: boolean;
     allowRepair?: boolean;
@@ -2304,6 +2180,7 @@ const applyWatertightSlotCuts = async (
     failOnUncut?: boolean;
     logTopologyWarnings?: boolean;
     useBakedProfile?: boolean;
+    bridgeEdgeProfile: BridgeEdgeProfile;
   },
   signal?: AbortSignal
 ): Promise<THREE_ACTUAL.BufferGeometry> => {
@@ -2376,7 +2253,7 @@ const applyWatertightSlotCuts = async (
   layerForCut.computeBoundingBox();
   const layerBounds = layerForCut.boundingBox;
   const layerCenterZ = layerBounds ? (layerBounds.min.z + layerBounds.max.z) * 0.5 : 0;
-  const layerDepth = layerBounds ? Math.max(0.01, layerBounds.max.z - layerBounds.min.z) : Math.max(0.01, materialThickness);
+  const layerDepth = layerBounds ? Math.max(0.001, layerBounds.max.z - layerBounds.min.z) : Math.max(0.001, materialThickness);
   const fallbackDepth = Math.max(layerDepth + 6, materialThickness + 2, config.extrusionDepth * 8, 40);
 
   const angledCutters = config.slotMode === '3-plane'
@@ -2424,7 +2301,7 @@ const applyWatertightSlotCuts = async (
   // Bridges become part of the solid material, so slot cutting naturally preserves them
   // by cutting around the extra solid rather than trying to survive dual-angle cutters.
   if (config.slotEnabled && config.slotBridgesEnabled !== false && layer.slotBridgeEnabled) {
-    const bridgePlanes = createBakedBridgePlanesForLayer(
+    const bridgePlanes = await createBakedBridgePlanesForLayer(
       layer,
       layerIndex,
       enabledLayers,
@@ -2435,6 +2312,7 @@ const applyWatertightSlotCuts = async (
       layerBounds ? layerBounds.min.x : Number.NEGATIVE_INFINITY,
       layerBounds ? layerBounds.max.x : Number.POSITIVE_INFINITY,
       layerForCut,
+      options.bridgeEdgeProfile,
       modelDiameter
     );
 
@@ -3600,6 +3478,7 @@ const syncLayerLegacyTextFields = (layer: LayerConfig, groupsInput?: TextGroupCo
 
 const LEGACY_USER_DEFAULTS_STORAGE_KEY = 'snowflake-user-defaults-v1';
 const USER_DEFAULTS_STORAGE_KEY = 'snowflake-user-defaults-v2';
+const NEW_TEXT_DEFAULTS_STORAGE_KEY = 'snowflake-new-text-defaults-v1';
 // Cut Slots on/off and per-plane on/off are saved separately so the general
 // "save as default" never turns slots or extra planes on at startup by accident.
 const STARTUP_VISIBILITY_STORAGE_KEY = 'snowflake-startup-visibility-v1';
@@ -4351,7 +4230,7 @@ const App: React.FC = () => {
     enabledLayers: LayerConfig[],
     cfg: SnowflakeConfig,
     bevelPerSide: number,
-    options: { baseIsManifold?: boolean; preferWorker?: boolean }
+    options: { baseIsManifold?: boolean; preferWorker?: boolean; bridgeEdgeProfile: BridgeEdgeProfile }
   ): string => {
     const materialThickness = cfg.extrusionDepth;
 
@@ -4449,6 +4328,7 @@ const App: React.FC = () => {
       bevelEnabled: cfg.bevelEnabled,
       bevelType: cfg.bevelType,
       bevelPerSide,
+      bridgeEdgeProfile: options.bridgeEdgeProfile,
       globalStrokeWeight: cfg.globalStrokeWeight,
       baseIsManifold: options.baseIsManifold ?? false,
       preferWorker: options.preferWorker ?? false,
@@ -5413,6 +5293,7 @@ const App: React.FC = () => {
         : baseExtrudeSettings;
       let maxLayerBevelThickness = extrudeSettings.bevelEnabled ? extrudeSettings.bevelThickness : 0;
       let maxLayerBevelSize = extrudeSettings.bevelEnabled ? extrudeSettings.bevelSize : 0;
+      let maxLayerBevelSegments = extrudeSettings.bevelSegments;
       const layerGeometries: THREE_ACTUAL.BufferGeometry[] = [];
       const scaleIndependentGeometries = new Set<THREE_ACTUAL.BufferGeometry>();
       const layerShapeInstances: ShapeInstance2D[] = [];
@@ -5510,6 +5391,7 @@ const App: React.FC = () => {
       };
       maxLayerBevelThickness = Math.max(maxLayerBevelThickness, textExtrudeSettings.bevelThickness);
       maxLayerBevelSize = Math.max(maxLayerBevelSize, textExtrudeSettings.bevelSize);
+      maxLayerBevelSegments = Math.max(maxLayerBevelSegments, textExtrudeSettings.bevelSegments);
 
       if (shouldApplyBoldness) {
         console.log('Ã°Å¸Å½Â¨ Applying boldness via bevel expansion:', {
@@ -6328,8 +6210,14 @@ const App: React.FC = () => {
           const cutWithSlotCache = async (
             sourceGeo: THREE_ACTUAL.BufferGeometry,
             isPreview: boolean,
-            opts: { baseIsManifold?: boolean; preferWorker?: boolean }
+            opts: { baseIsManifold?: boolean; preferWorker?: boolean; bridgeEdgeProfile?: BridgeEdgeProfile }
           ) => {
+            const bridgeEdgeProfile = opts.bridgeEdgeProfile ?? {
+              size: maxLayerBevelSize * inPlaneScale,
+              thickness: maxLayerBevelThickness,
+              segments: maxLayerBevelSegments,
+              chamfer: config.bevelEnabled && config.bevelType === 'chamfer',
+            };
             const slotCutKey = makeSlotCutCacheKey(
               sourceGeo,
               layer,
@@ -6337,7 +6225,7 @@ const App: React.FC = () => {
               slotContextLayers,
               config,
               bevelPerSide,
-              opts
+              { ...opts, bridgeEdgeProfile }
             );
 
             return getOrCreateSlotCutGeometry(slotCutKey, isPreview, async (signal) => {
@@ -6350,6 +6238,7 @@ const App: React.FC = () => {
                 bevelPerSide,
                 {
                   ...opts,
+                  bridgeEdgeProfile,
                   allowRepair: generationMode !== 'preview',
                   failOnUncut: generationMode === 'export',
                   logTopologyWarnings: generationMode !== 'preview',
@@ -6539,6 +6428,12 @@ const App: React.FC = () => {
               cutLayerGeo = await cutWithSlotCache(unioned2DLayerGeo, false, {
                 baseIsManifold: unioned2DBaseIsManifold,
                 preferWorker: preferWorkerPreviewCut,
+                bridgeEdgeProfile: {
+                  size: config.bevelEnabled && !hasSharpStarHub ? bevelPerSide : 0,
+                  thickness: config.bevelEnabled && !hasSharpStarHub ? bevelPerSide : 0,
+                  segments: config.bevelType === 'chamfer' ? 1 : Math.max(2, config.bevelSegments),
+                  chamfer: config.bevelType === 'chamfer',
+                },
               });
             } catch (shapeCutErr) {
               if (config.manifoldExact) throw shapeCutErr;
@@ -7748,15 +7643,17 @@ const App: React.FC = () => {
     }
   };
 
-  const handleExport2D = async (layerIndex: number, format: 'svg' | 'dxf') => {
-    const exportRunSeq = beginExport(`layer-${layerIndex}`);
+  const handleExport2D = async (layerIndices: number[] | number, format: 'svg' | 'dxf') => {
+    const requestedIndices = Array.isArray(layerIndices) ? layerIndices : [layerIndices];
+    const exportIndices = requestedIndices.filter((index) =>
+      index >= 0 && index < config.layers.length
+    );
+    const indicesToExport = exportIndices.length > 0
+      ? exportIndices
+      : [config.activeLayerIndex];
+    const exportRunSeq = beginExport(indicesToExport.length === 1 ? `layer-${indicesToExport[0]}` : 'selected-2d');
     try {
-      const layer = config.layers[layerIndex];
-      if (!layer) {
-        return;
-      }
       const inPlaneScale = normalizeInPlaneScale(config.inPlaneScale);
-
       const fonts: Record<string, opentype.Font> = {};
       const loadFont = async (family: string) => {
         const name = family.replace(/'/g, '').split(',')[0].trim();
@@ -7768,127 +7665,210 @@ const App: React.FC = () => {
            });
         });
       };
-      const textGroups = getLayerTextGroups(layer);
-      for (const group of textGroups) {
-        if (group.enabled) await loadFont(group.fontFamily);
-      }
 
       let svgContent = '';
       let dxfEntities = '';
+      const addDxfPolyline = (
+        points: Array<[number, number]>,
+      ) => {
+        if (points.length < 3) return;
+        const finitePoints = points.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
+        if (finitePoints.length < 3) return;
 
-      const getPointsFromCommands = (commands: opentype.PathCommand[]): {x:number, y:number}[] => {
-          const points: {x:number, y:number}[] = [];
+        const closedPoints = finitePoints.length > 1
+          && Math.hypot(finitePoints[0][0] - finitePoints[finitePoints.length - 1][0], finitePoints[0][1] - finitePoints[finitePoints.length - 1][1]) < 1e-6
+          ? finitePoints.slice(0, -1)
+          : finitePoints;
+        if (closedPoints.length < 3) return;
+
+        for (let index = 0; index < closedPoints.length; index++) {
+          const [x1, y1] = closedPoints[index];
+          const [x2, y2] = closedPoints[(index + 1) % closedPoints.length];
+          dxfEntities += '0\nLINE\n';
+          dxfEntities += '8\n0\n';
+          dxfEntities += `10\n${(x1 * inPlaneScale).toFixed(4)}\n`;
+          dxfEntities += `20\n${(y1 * inPlaneScale).toFixed(4)}\n`;
+          dxfEntities += '30\n0.0\n';
+          dxfEntities += `11\n${(x2 * inPlaneScale).toFixed(4)}\n`;
+          dxfEntities += `21\n${(y2 * inPlaneScale).toFixed(4)}\n`;
+          dxfEntities += '31\n0.0\n';
+        }
+      };
+      const enabledLayers = config.layers.filter((plane) => plane.enabled);
+      const planeSpacing = 260;
+
+      for (let exportPosition = 0; exportPosition < indicesToExport.length; exportPosition++) {
+        const layerIndex = indicesToExport[exportPosition];
+        const layer = config.layers[layerIndex];
+        if (!layer) continue;
+        const planeOffsetX = exportPosition * planeSpacing;
+        const textGroups = getLayerTextGroups(layer);
+        for (const group of textGroups) {
+          if (group.enabled) await loadFont(group.fontFamily);
+        }
+
+        const textInstances: ShapeInstance2D[] = [];
+        textGroups.forEach((group) => {
+          if (!group.enabled || !group.text) return;
+          const font = fonts[group.fontFamily.replace(/'/g, '').split(',')[0].trim()];
+          if (!font) return;
+          const glyphs = font.stringToGlyphs(group.text);
+          const scale = group.fontSize / font.unitsPerEm;
           let currentX = 0;
-          let currentY = 0;
 
-          commands.forEach(cmd => {
-              if (cmd.type === 'M') {
-                  currentX = cmd.x; currentY = cmd.y;
-                  points.push({x: currentX, y: currentY});
-              } else if (cmd.type === 'L') {
-                  currentX = cmd.x; currentY = cmd.y;
-                  points.push({x: currentX, y: currentY});
-              } else if (cmd.type === 'Q') {
-                  const steps = 10;
-                  for (let t = 1; t <= steps; t++) {
-                      const tt = t / steps;
-                      const u = 1 - tt;
-                      const x = u * u * currentX + 2 * u * tt * cmd.x1 + tt * tt * cmd.x;
-                      const y = u * u * currentY + 2 * u * tt * cmd.y1 + tt * tt * cmd.y;
-                      points.push({x, y});
-                  }
-                  currentX = cmd.x; currentY = cmd.y;
-              } else if (cmd.type === 'C') {
-                  const steps = 10;
-                  for (let t = 1; t <= steps; t++) {
-                      const tt = t / steps;
-                      const u = 1 - tt;
-                      const x = u*u*u*currentX + 3*u*u*tt*cmd.x1 + 3*u*tt*tt*cmd.x2 + tt*tt*tt*cmd.x;
-                      const y = u*u*u*currentY + 3*u*u*tt*cmd.y1 + 3*u*tt*tt*cmd.y2 + tt*tt*tt*cmd.y;
-                      points.push({x, y});
-                  }
-                  currentX = cmd.x; currentY = cmd.y;
+          glyphs.forEach((glyph, glyphIndex) => {
+            const adjustedCommands = getAdjustedGlyphPathCommands(
+              glyph,
+              group.text,
+              group.charOffsets,
+              glyphIndex,
+              currentX,
+              group.fontSize,
+            );
+            const shapePath = new THREE_ACTUAL.ShapePath();
+            adjustedCommands.forEach((cmd) => {
+              if (cmd.type === 'M') shapePath.moveTo(cmd.x, cmd.y);
+              else if (cmd.type === 'L') shapePath.lineTo(cmd.x, cmd.y);
+              else if (cmd.type === 'Q') shapePath.quadraticCurveTo(cmd.x1, cmd.y1, cmd.x, cmd.y);
+              else if (cmd.type === 'C') shapePath.bezierCurveTo(cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.x, cmd.y);
+            });
+
+            shapePath.toShapes(true).forEach((shape) => {
+              const angleStep = 360 / group.arms;
+              for (let armIndex = 0; armIndex < group.arms; armIndex++) {
+                const angleDegrees = armIndex * angleStep + group.rotationOffset;
+                const angleRadians = -angleDegrees * Math.PI / 180;
+                textInstances.push({
+                  shape,
+                  transform: composeMatrix2D(
+                    makeTranslationMatrix2D(group.textX, group.mirrorOffset / 2),
+                    makeScaleMatrix2D(1, -1),
+                    makeRotationMatrix2D(angleRadians),
+                  ),
+                });
+                if (group.mirrorEnabled) {
+                  textInstances.push({
+                    shape,
+                    transform: composeMatrix2D(
+                      makeTranslationMatrix2D(group.textX, -group.mirrorOffset / 2),
+                      makeRotationMatrix2D(angleRadians),
+                    ),
+                  });
+                }
               }
+            });
+            currentX += (glyph.advanceWidth * scale) + group.letterSpacing;
           });
-          return points;
-      };
-
-      const addPathSVG = (d: string, transform: string) => {
-         svgContent += `<path d="${d}" fill="none" stroke="black" stroke-width="1" transform="${transform}" />`;
-      };
-
-      const addPolyDXF = (pts: {x:number,y:number}[], transform: {x:number, y:number, rotation:number, scaleX:number, scaleY:number}) => {
-          if (pts.length < 2) return;
-          dxfEntities += "0\nLWPOLYLINE\n8\n0\n";
-          dxfEntities += `90\n${pts.length}\n`;
-          dxfEntities += "70\n1\n";
-
-          const rad = transform.rotation * Math.PI / 180;
-          const cos = Math.cos(rad);
-          const sin = Math.sin(rad);
-
-          pts.forEach(p => {
-              const sx = p.x * transform.scaleX;
-              const sy = p.y * transform.scaleY;
-              const rx = sx * cos - sy * sin;
-              const ry = sx * sin + sy * cos;
-              const finalX = (rx + transform.x) * inPlaneScale;
-              const finalY = (ry + transform.y) * inPlaneScale;
-              dxfEntities += `10\n${finalX.toFixed(4)}\n20\n${finalY.toFixed(4)}\n`;
-          });
-          dxfEntities += "0\n";
-      };
-
-      const getGroupPath = (group: TextGroupConfig) => {
-         if (!group.enabled) return { d: '', commands: [] as opentype.PathCommand[] };
-         const font = fonts[group.fontFamily.replace(/'/g, '').split(',')[0].trim()];
-         if (!font) return { d: '', commands: [] };
-         let d = '';
-         const allCommands: opentype.PathCommand[] = [];
-         const scale = group.fontSize / font.unitsPerEm;
-         const glyphs = font.stringToGlyphs(group.text);
-         let currentX = 0;
-         glyphs.forEach((glyph, i) => {
-          const adjustedCommands = getAdjustedGlyphPathCommands(glyph, group.text, group.charOffsets, i, currentX, group.fontSize);
-          const path = makePathFromCommands(adjustedCommands);
-          d += path.toPathData(2) + ' ';
-          allCommands.push(...path.commands);
-          currentX += (glyph.advanceWidth * scale) + group.letterSpacing;
         });
-         return { d, commands: allCommands };
-      };
 
-      const processGroup = (group: TextGroupConfig) => {
-         const { d, commands } = getGroupPath(group);
-         const points = format === 'dxf' ? getPointsFromCommands(commands) : [];
-         const angleStep = 360 / group.arms;
-         for (let i = 0; i < group.arms; i++) {
-             const angle = i * angleStep + group.rotationOffset;
-             if (format === 'svg') {
-                 addPathSVG(d, `rotate(${angle}) translate(${group.textX}, ${group.mirrorOffset/2}) scale(1, -1)`);
-                 if (group.mirrorEnabled) {
-                     addPathSVG(d, `rotate(${angle}) translate(${group.textX}, ${-group.mirrorOffset/2}) scale(1, 1)`);
-                 }
-             } else {
-                 addPolyDXF(points, { x: group.textX, y: group.mirrorOffset/2, rotation: angle, scaleX: 1, scaleY: -1 });
-                 if (group.mirrorEnabled) {
-                     addPolyDXF(points, { x: group.textX, y: -group.mirrorOffset/2, rotation: angle, scaleX: 1, scaleY: 1 });
-                 }
-             }
-         }
-      };
+        const slotContextIndex = enabledLayers.findIndex((plane) => plane.id === layer.id);
+        const planeIndex = config.layers.findIndex((plane) => plane.id === layer.id);
+        const slotProfiles = config.slotEnabled && slotContextIndex >= 0
+          ? createSlotProfilesForLayer(
+              layer,
+              planeIndex >= 0 ? planeIndex : slotContextIndex,
+              enabledLayers,
+              config,
+              config.extrusionDepth,
+              200,
+            ).filter((_, profileIndex) =>
+              !(slotContextIndex === 2 && enabledLayers.length === 3 && profileIndex === 2)
+            )
+          : [];
+        const mergedPolygons = await manifoldUnionShapeInstances2D(textInstances, 24, slotProfiles);
 
-      textGroups.forEach(processGroup);
+        const validPolygons = mergedPolygons.filter((polygon) =>
+          polygon.length >= 3
+          && polygon.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))
+        );
+
+        if (format === 'svg') {
+          const mergedD = validPolygons.map((polygon) =>
+            polygon.map((point, index) =>
+              `${index === 0 ? 'M' : 'L'}${(point[0] + planeOffsetX).toFixed(3)},${point[1].toFixed(3)}`
+            ).join(' ') + ' Z'
+          ).join(' ');
+          if (mergedD) {
+            svgContent += `<path d="${mergedD}" fill="none" fill-rule="evenodd" stroke="black" stroke-width="0.1" />`;
+          }
+        } else {
+          validPolygons.forEach((polygon) => {
+            addDxfPolyline(polygon.map(([x, y]) => [
+              x + planeOffsetX,
+              y,
+            ]));
+          });
+        }
+
+      }
 
       if (format === 'svg') {
-         const finalSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-250 -250 500 500" width="500mm" height="500mm"><g transform="scale(1, -1)"><g transform="scale(${inPlaneScale})">${svgContent}</g></g></svg>`;
+         const layoutWidth = indicesToExport.length > 1
+           ? ((indicesToExport.length - 1) * 260) + 200
+           : 500;
+         const layoutStartX = indicesToExport.length > 1 ? -100 : -250;
+         const finalSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${layoutStartX} -250 ${layoutWidth} 500" width="${layoutWidth}mm" height="500mm"><g transform="scale(1, -1)"><g transform="scale(${inPlaneScale})">${svgContent}</g></g></svg>`;
          const blob = new Blob([finalSvg], { type: 'image/svg+xml' });
-         downloadBlob(blob, `${config.projectName}_${layer.name}.svg`);
+         const fileName = indicesToExport.length === 1
+           ? `${config.projectName}_${config.layers[indicesToExport[0]]?.name || 'Plane'}`
+           : `${config.projectName}_Selected_Planes`;
+         downloadBlob(blob, `${fileName}.svg`);
       }
       else if (format === 'dxf') {
-          let dxf = `0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n${dxfEntities}0\nENDSEC\n0\nEOF\n`;
+          dxfEntities = dxfEntities
+            .replace(/\r?\n/g, '\r\n')
+            .replace(/(?:\r\n)+$/, '');
+          let dxf = [
+            '0',
+            'SECTION',
+            '2',
+            'HEADER',
+            '9',
+            '$ACADVER',
+            '1',
+            'AC1009',
+            '0',
+            'ENDSEC',
+            '0',
+            'SECTION',
+            '2',
+            'TABLES',
+            '0',
+            'TABLE',
+            '2',
+            'LAYER',
+            '70',
+            '1',
+            '0',
+            'LAYER',
+            '2',
+            '0',
+            '70',
+            '0',
+            '62',
+            '7',
+            '6',
+            'CONTINUOUS',
+            '0',
+            'ENDTAB',
+            '0',
+            'ENDSEC',
+            '0',
+            'SECTION',
+            '2',
+            'ENTITIES',
+            dxfEntities,
+            '0',
+            'ENDSEC',
+            '0',
+            'EOF',
+            '',
+          ].join('\r\n');
           const blob = new Blob([dxf], { type: 'application/dxf' });
-          downloadBlob(blob, `${config.projectName}_${layer.name}.dxf`);
+          const fileName = indicesToExport.length === 1
+            ? `${config.projectName}_${config.layers[indicesToExport[0]]?.name || 'Plane'}`
+            : `${config.projectName}_Selected_Planes`;
+          downloadBlob(blob, `${fileName}.dxf`);
       }
 
       showNotification(`2D ${format.toUpperCase()} export completed!`, 'success');
@@ -7969,6 +7949,7 @@ const App: React.FC = () => {
       window.localStorage.removeItem(USER_DEFAULTS_STORAGE_KEY);
       window.localStorage.removeItem(LEGACY_USER_DEFAULTS_STORAGE_KEY);
       window.localStorage.removeItem(STARTUP_VISIBILITY_STORAGE_KEY);
+      window.localStorage.removeItem(NEW_TEXT_DEFAULTS_STORAGE_KEY);
     } catch {
       // Ignore storage errors; session reset still proceeds.
     }

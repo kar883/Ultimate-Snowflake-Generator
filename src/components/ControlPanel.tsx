@@ -9,6 +9,38 @@ import { clearGeometryCache } from '../geometryCache';
 import { buildTextControlEntries, getPathCommandBounds, getAdjustedGlyphPathCommands } from '../utils/textControl';
 import opentype from 'opentype.js';
 
+const NEW_TEXT_DEFAULTS_STORAGE_KEY = 'snowflake-new-text-defaults-v1';
+
+type NewTextDefaults = {
+  rotationOffset: number;
+  underlineEnabled: boolean;
+};
+
+const readNewTextDefaults = (): NewTextDefaults => {
+  try {
+    const raw = window.localStorage.getItem(NEW_TEXT_DEFAULTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<NewTextDefaults>;
+      return {
+        rotationOffset: typeof parsed.rotationOffset === 'number' ? parsed.rotationOffset : 0,
+        underlineEnabled: typeof parsed.underlineEnabled === 'boolean' ? parsed.underlineEnabled : false,
+      };
+    }
+  } catch {
+    // Fall back to the factory defaults for new text tabs.
+  }
+  return { rotationOffset: 0, underlineEnabled: false };
+};
+
+const saveNewTextDefault = (updates: Partial<NewTextDefaults>) => {
+  try {
+    const next = { ...readNewTextDefaults(), ...updates };
+    window.localStorage.setItem(NEW_TEXT_DEFAULTS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Keep the control usable if browser storage is unavailable.
+  }
+};
+
 const Toggle: React.FC<{
   label: string;
   checked: boolean;
@@ -250,7 +282,7 @@ interface ExportMenuProps {
   onExport3MF?: (quality: DesignQuality) => void | Promise<void>;
   onExportSelectedPlanesSTL?: (layerIndices: number[], quality: DesignQuality) => void | Promise<void>;
   onExportSelectedPlanes3MF?: (layerIndices: number[], quality: DesignQuality) => void | Promise<void>;
-  onExport2D?: (format: 'svg' | 'dxf') => void;
+  onExport2D?: (layerIndices: number[], format: 'svg' | 'dxf') => void;
   onEstimateExportStats?: (format: 'stl' | '3mf', quality: DesignQuality, layerIndices?: number[]) => Promise<{ triangles: number; estimatedMb: number; estimatedSeconds: number } | null>;
   onPrecomputeExportStats?: (layerIndices?: number[]) => void;
   isLoading: boolean;
@@ -381,7 +413,14 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
 
     if (format === 'stl') await Promise.resolve(onExportSTL(quality));
     else if (format === '3mf') await Promise.resolve(onExport3MF?.(quality));
-    else onExport2D?.(format);
+    else {
+      const selectedLayerIndices = hasSelectedPlanes
+        ? selectedPlaneIndices
+            .map((idx) => planeActions?.[idx]?.layerIndex)
+            .filter((value): value is number => typeof value === 'number')
+        : [];
+      onExport2D?.(selectedLayerIndices, format);
+    }
   };
 
   const mainButtonClass = compact
@@ -394,12 +433,17 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
 
   const hasPlaneActions = Array.isArray(planeActions) && planeActions.length > 0;
   const has3DFormat = format === 'stl' || format === '3mf';
+  const planeActionsKey = planeActions
+    ?.map((action) => `${action.label}:${action.layerIndex}:${action.isActive !== false}:${Boolean(action.onExport3MF)}:${Boolean(onExport2D)}`)
+    .join('|') || '';
 
   const togglePlaneSelection = (idx: number) => {
     if (!hasPlaneActions) return;
     const action = planeActions?.[idx];
     const isPlaneActive = action?.isActive !== false;
-    const supportsFormat = format === 'stl' || Boolean(action?.onExport3MF);
+    const supportsFormat = format === 'stl'
+      || (format === '3mf' && Boolean(action?.onExport3MF))
+      || ((format === 'svg' || format === 'dxf') && Boolean(onExport2D));
     if (!action || !isPlaneActive || !supportsFormat) return;
 
     setSelectedPlaneIndices((prev) =>
@@ -432,11 +476,13 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
         const action = planeActions?.[idx];
         if (!action) return false;
         const isPlaneActive = action.isActive !== false;
-        const supportsFormat = format === 'stl' || Boolean(action.onExport3MF);
+        const supportsFormat = format === 'stl'
+          || (format === '3mf' && Boolean(action.onExport3MF))
+          || ((format === 'svg' || format === 'dxf') && Boolean(onExport2D));
         return isPlaneActive && supportsFormat;
       })
     );
-  }, [format, hasPlaneActions, planeActions, selectedPlaneIndices.length]);
+  }, [format, hasPlaneActions, planeActionsKey]);
 
   useEffect(() => {
     if (!isOpen || !onPrecomputeExportStats) return;
@@ -572,7 +618,7 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
                setHoveredFormat(null);
              }}
            >
-             <div className="grid grid-cols-3 gap-1 bg-slate-900/60 p-1 rounded-md">
+             <div className="grid grid-cols-4 gap-1 bg-slate-900/60 p-1 rounded-md">
                {(['stl', '3mf', 'svg', 'dxf'] as const)
                 .filter(f => f === 'stl' || f === '3mf' || show2D)
                 .filter(f => f !== '3mf' || Boolean(onExport3MF))
@@ -640,16 +686,16 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
              className={`mt-0.5 w-full py-2 text-[10px] font-black uppercase rounded-md text-white transition-all ${baseColor} hover:brightness-110`}
              disabled={format === '3mf' && !onExport3MF}
            >
-             {selectedPlaneIndices.length > 0 && has3DFormat
+             {selectedPlaneIndices.length > 0
                ? `Export Selected (${selectedPlaneIndices.length}) ${format.toUpperCase()}${has3DFormat ? ` (${t ? t(quality) : quality})` : ''}`
                : `Export ${format.toUpperCase()}${has3DFormat ? ` (${t ? t(quality) : quality})` : ''}`}
            </button>
 
-           {hasPlaneActions && has3DFormat && (
+           {hasPlaneActions && (
              <>
                <InfoTooltip
                  label="Plane Selection"
-                 description="Select one or more active planes. STL exports selected planes as separate files; multi-plane 3MF exports them laid flat side by side in one file."
+                 description="Select one or more active planes. STL exports selected planes as separate files; 3MF, SVG, and DXF can export the selected planes side by side in one file."
                  className="block px-2 pt-1 pb-0.5 text-[8px] font-black uppercase text-slate-500 tracking-wider"
                >
                  Plane Selection
@@ -657,7 +703,9 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
                <div className="grid grid-cols-1 gap-1 bg-slate-900/60 p-1 rounded-md">
                  {planeActions!.map((action, idx) => {
                    const isPlaneActive = action.isActive !== false;
-                   const supportsFormat = format === 'stl' || Boolean(action.onExport3MF);
+                   const supportsFormat = format === 'stl'
+                     || (format === '3mf' && Boolean(action.onExport3MF))
+                     || ((format === 'svg' || format === 'dxf') && Boolean(onExport2D));
                    const canExport = isPlaneActive && supportsFormat;
                    const isSelected = selectedPlaneIndices.includes(idx);
                    const disabledReason = !isPlaneActive
@@ -1637,7 +1685,7 @@ interface ControlPanelProps {
   onEstimateExportStats?: (format: 'stl' | '3mf', quality: DesignQuality, layerIndices?: number[]) => Promise<{ triangles: number; estimatedMb: number; estimatedSeconds: number } | null>;
   onPrecomputeExportStats?: (layerIndices?: number[]) => void;
   onExportAllLayersZip: (quality?: DesignQuality) => void;
-  onExport2D?: (layerIndex: number, format: 'svg' | 'dxf') => void;
+  onExport2D?: (layerIndices: number[], format: 'svg' | 'dxf') => void;
   exportLoading: boolean;
   exportLoadingKey?: string | null;
   onFetchFont: (name: string) => Promise<boolean>;
@@ -2352,12 +2400,18 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                  <button
                    onClick={() => {
                      const template = textGroups[safeSelectedTextGroupIndex] || activeLayer.primary;
+                     const newTextDefaults = readNewTextDefaults();
                      const nextGroup: TextGroupConfig = {
                        ...template,
                        id: `text-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                        text: '',
                        enabled: true,
-                       rotationOffset: template.rotationOffset + 10,
+                       rotationOffset: newTextDefaults.rotationOffset,
+                       charOffsets: [],
+                       underline: {
+                         ...template.underline,
+                         enabled: newTextDefaults.underlineEnabled,
+                       },
                      };
                      const nextGroups = [...textGroups, nextGroup];
                      updateTextGroupsInLayer(nextGroups, true);
@@ -2473,7 +2527,22 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                  {renderSlider(t('Inner Radius'), groupData.textX, -100, 300, 0.1, (v, c) => handleGroupDistChange(v, c), "mm", false, safeSelectedTextGroupIndex === 0 ? 20 : 10)}
                  {renderSlider(t('Boldness'), groupData.thickness, 0, 10, 0.1, (v, c) => updateSelectedGroup({ thickness: v }, c), "mm", false, 0)}
                  {renderSlider(t('Letter Spacing'), groupData.letterSpacing, -5, 20, 0.1, (v, c) => updateSelectedGroup({ letterSpacing: v }, c), "mm", false, 0)}
-                 {renderSlider(t('Manual Rotation'), groupData.rotationOffset, -180, 180, 1, (v, c) => updateSelectedGroup({ rotationOffset: v }, c), "°", false, safeSelectedTextGroupIndex === 0 ? 0 : 30)}
+                 {renderSlider(
+                   t('Manual Rotation'),
+                   groupData.rotationOffset,
+                   -180,
+                   180,
+                   1,
+                   (v, c) => updateSelectedGroup({ rotationOffset: v }, c),
+                   "°",
+                   false,
+                   readNewTextDefaults().rotationOffset,
+                   undefined,
+                   () => {
+                     saveNewTextDefault({ rotationOffset: groupData.rotationOffset });
+                     onSaveAsDefault?.();
+                   }
+                 )}
               </div>
 
               <div className="space-y-4 pt-4 border-t border-white/5">
@@ -2501,7 +2570,16 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                       <div className={settingsHeaderDotClass}></div>
                       <span className={settingsHeaderLabelClass}>{t('Underline')}</span>
                           <div className="ml-auto flex items-center">
-                            {onSaveAsDefault && groupData.underline.enabled && <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg></button>}
+                            {onSaveAsDefault && <button
+                              onClick={() => {
+                                saveNewTextDefault({ underlineEnabled: groupData.underline.enabled });
+                                onSaveAsDefault();
+                              }}
+                              className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1"
+                              title={t('saveDefault') || 'Save as Default'}
+                            >
+                              <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg>
+                            </button>}
                             <Toggle
                               label={groupData.underline.enabled ? t('ON') : t('OFF')}
                               checked={groupData.underline.enabled}
@@ -3266,7 +3344,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                                   label={t('Export')}
                                   onExportSTL={(q) => onExportLayerSTL(idx, q)}
                                   onExport3MF={(q) => onExportLayer3MF(idx, q)}
-                                  onExport2D={(format) => onExport2D?.(idx, format)}
+                                  onExport2D={(layerIndices, format) => onExport2D?.(layerIndices.length > 0 ? layerIndices : [idx], format)}
                                   onEstimateExportStats={onEstimateExportStats}
                                   onPrecomputeExportStats={onPrecomputeExportStats}
                                   defaultEstimateLayerIndices={[idx]}
@@ -3571,7 +3649,10 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                 onExport3MF={onExport3MF}
                 onExportSelectedPlanesSTL={(layerIndices, quality) => onExportSelectedLayersSTL?.(layerIndices, quality)}
                 onExportSelectedPlanes3MF={(layerIndices, quality) => onExportSelectedLayers3MF?.(layerIndices, quality)}
-                onExport2D={(fmt) => onExport2D?.(config.activeLayerIndex, fmt)}
+                onExport2D={(layerIndices, fmt) => onExport2D?.(
+                  layerIndices.length > 0 ? layerIndices : [config.activeLayerIndex],
+                  fmt
+                )}
                 onEstimateExportStats={onEstimateExportStats}
                 onPrecomputeExportStats={onPrecomputeExportStats}
                 isLoading={Boolean(exportLoading && (exportLoadingKey === 'combined-stl' || exportLoadingKey === 'combined-3mf' || exportLoadingKey === 'layers-batch-stl' || exportLoadingKey === 'layers-batch-3mf' || exportLoadingKey?.startsWith('layer-')))}

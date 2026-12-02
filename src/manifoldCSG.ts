@@ -81,8 +81,12 @@ export const createSlotProfileOutline = (profile: SlotProfile2D): Array<[number,
 };
 
 const createSlotCrossSection = (CrossSection: any, profile: SlotProfile2D): any => {
-  return CrossSection.ofPolygons([createSlotProfileOutline(profile)], 'Positive')
-    .rotate(profile.rotationDeg ?? 0);
+  const section = CrossSection.ofPolygons([createSlotProfileOutline(profile).reverse()], 'Positive');
+  try {
+    return section.rotate(profile.rotationDeg ?? 0);
+  } finally {
+    section.delete?.();
+  }
 };
 
 export async function initManifold() {
@@ -779,6 +783,294 @@ export function shapeToPolygons(
   }
 
   return polygons;
+}
+
+export interface BridgeEdgeProfile {
+  size: number;
+  thickness: number;
+  segments: number;
+  chamfer: boolean;
+}
+
+export async function createContactBridgeGeometry(
+  source: THREE.BufferGeometry,
+  rotationDeg: number,
+  runStart: number,
+  runEnd: number,
+  centerY: number,
+  width: number,
+  height: number,
+  edgeProfile?: BridgeEdgeProfile,
+): Promise<THREE.BufferGeometry | null> {
+  const positions = source.getAttribute('position');
+  if (!positions || positions.count < 3 || runEnd <= runStart || width <= 0 || height <= 0) return null;
+
+  type Point = [number, number];
+  const angle = rotationDeg * Math.PI / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const indices = source.index;
+  const count = indices?.count ?? positions.count;
+  const minY = centerY - width / 2;
+  const maxY = centerY + width / 2;
+  const bevelSize = Math.max(0, Math.min(edgeProfile?.size ?? 0, width / 2 - 0.001));
+  const bevelThickness = Math.max(0, Math.min(edgeProfile?.thickness ?? 0, height / 2 - 0.0005));
+  const contactOverlap = Math.max(0.05, bevelSize + 0.05);
+  const leftShadows: Point[][] = [];
+  const rightShadows: Point[][] = [];
+  const contactPolygons: Point[][] = [];
+  const contactIntervals: Array<[number, number]> = [];
+  const clip = (polygon: Point[], axis: 0 | 1, boundary: number, greater: boolean): Point[] => {
+    const output: Point[] = [];
+    for (let i = 0; i < polygon.length; i++) {
+      const a = polygon[i];
+      const b = polygon[(i + 1) % polygon.length];
+      const aInside = greater ? a[axis] >= boundary : a[axis] <= boundary;
+      const bInside = greater ? b[axis] >= boundary : b[axis] <= boundary;
+      if (aInside) output.push(a);
+      if (aInside !== bInside) {
+        const t = (boundary - a[axis]) / (b[axis] - a[axis]);
+        output.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      }
+    }
+    return output;
+  };
+  const hull = (points: Point[]): Point[] => {
+    points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cross = (a: Point, b: Point, c: Point) =>
+      (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const half = (ordered: Point[]) => {
+      const result: Point[] = [];
+      for (const point of ordered) {
+        while (result.length >= 2 && cross(result[result.length - 2], result[result.length - 1], point) <= 1e-10) {
+          result.pop();
+        }
+        result.push(point);
+      }
+      result.pop();
+      return result;
+    };
+    return [...half(points), ...half([...points].reverse())];
+  };
+
+  for (let i = 0; i + 2 < count; i += 3) {
+    let triangle: Point[] = [];
+    for (let j = 0; j < 3; j++) {
+      const index = indices ? indices.getX(i + j) : i + j;
+      const x = positions.getX(index);
+      const y = positions.getY(index);
+      triangle.push([x * cos + y * sin, -x * sin + y * cos]);
+    }
+    const xs = triangle.map((point) => point[0]);
+    const ys = triangle.map((point) => point[1]);
+    if (Math.max(...xs) < runStart || Math.min(...xs) > runEnd ||
+        Math.max(...ys) < minY || Math.min(...ys) > maxY) continue;
+    triangle = clip(triangle, 0, runStart, true);
+    triangle = clip(triangle, 0, runEnd, false);
+    triangle = clip(triangle, 1, minY, true);
+    triangle = clip(triangle, 1, maxY, false);
+    if (triangle.length < 3) continue;
+    const triangleMinY = Math.min(...triangle.map((point) => point[1]));
+    const triangleMaxY = Math.max(...triangle.map((point) => point[1]));
+    if (triangleMaxY - triangleMinY <= 1e-9) continue;
+    const area = triangle.reduce((sum, point, index) => {
+      const next = triangle[(index + 1) % triangle.length];
+      return sum + point[0] * next[1] - next[0] * point[1];
+    }, 0);
+    if (Math.abs(area) <= 1e-9) continue;
+    if (area < 0) triangle.reverse();
+    contactPolygons.push(triangle);
+    const clippedXs = triangle.map((point) => point[0]);
+    contactIntervals.push([Math.min(...clippedXs), Math.max(...clippedXs)]);
+    const left = hull([...triangle, [runStart, triangleMinY], [runStart, triangleMaxY]]);
+    const right = hull([...triangle, [runEnd, triangleMinY], [runEnd, triangleMaxY]]);
+    if (left.length >= 3) leftShadows.push(left);
+    if (right.length >= 3) rightShadows.push(right);
+  }
+  if (!leftShadows.length || !rightShadows.length) return null;
+
+  const { CrossSection } = await initManifold();
+  let left: any = null;
+  let right: any = null;
+  let contacts: any = null;
+  let footprint: any = null;
+  let gap: any = null;
+  let expanded: any = null;
+  let clippedGap: any = null;
+  let bridge: any = null;
+  let solid: any = null;
+  try {
+    left = CrossSection.ofPolygons(leftShadows, 'Positive');
+    right = CrossSection.ofPolygons(rightShadows, 'Positive');
+    contacts = CrossSection.ofPolygons(contactPolygons, 'Positive');
+    // Intersect opposite horizontal shadows, then exclude the existing material.
+    footprint = left.intersect(right);
+    if (footprint.isEmpty()) return null;
+    gap = footprint.subtract(contacts);
+    if (!gap.isEmpty()) {
+      expanded = gap.offset(0.05, 'Round', 2, 8);
+      clippedGap = expanded.intersect(footprint);
+      if (contactOverlap > 0.05) {
+        const padded = gap.offset(contactOverlap, 'Round', 2, 8);
+        const shiftedLeft = footprint.translate(contactOverlap, 0);
+        const shiftedRight = footprint.translate(-contactOverlap, 0);
+        let interior: any = null;
+        let safeInterior: any = null;
+        let embedded: any = null;
+        try {
+          interior = shiftedLeft.intersect(shiftedRight);
+          safeInterior = interior.intersect(footprint);
+          embedded = padded.intersect(safeInterior);
+          const joined = clippedGap.add(embedded);
+          clippedGap.delete?.();
+          clippedGap = joined;
+        } finally {
+          embedded?.delete?.();
+          safeInterior?.delete?.();
+          interior?.delete?.();
+          shiftedRight.delete?.();
+          shiftedLeft.delete?.();
+          padded.delete?.();
+        }
+      }
+    }
+
+    // Extend bridges across the full width where no mesh is present at any row.
+    contactIntervals.sort((a, b) => a[0] - b[0]);
+    const intervals: Array<[number, number]> = [];
+    for (const [start, end] of contactIntervals) {
+      const last = intervals[intervals.length - 1];
+      if (last && start <= last[1] + 1e-6) last[1] = Math.max(last[1], end);
+      else intervals.push([start, end]);
+    }
+    const rectangles: Point[][] = [];
+    for (let i = 1; i < intervals.length; i++) {
+      const previous = intervals[i - 1];
+      const next = intervals[i];
+      const start = Math.max(runStart, previous[1] - Math.min(contactOverlap, (previous[1] - previous[0]) / 2));
+      const end = Math.min(runEnd, next[0] + Math.min(contactOverlap, (next[1] - next[0]) / 2));
+      if (end > start) rectangles.push([[start, minY], [end, minY], [end, maxY], [start, maxY]]);
+    }
+    const wideGaps = rectangles.length ? CrossSection.ofPolygons(rectangles, 'Positive') : null;
+    try {
+      if (clippedGap && wideGaps) bridge = clippedGap.add(wideGaps);
+      else if (clippedGap) bridge = clippedGap;
+      else if (wideGaps) bridge = wideGaps;
+      if (!bridge || bridge.isEmpty()) return null;
+      solid = bridge.extrude(height);
+      if (bevelSize > 1e-6 && bevelThickness > 1e-6) {
+        const segments = edgeProfile?.chamfer ? 1 : Math.max(2, Math.floor(edgeProfile?.segments ?? 2));
+        const lower = Array.from({ length: segments + 1 }, (_, index) => {
+          const t = index / segments;
+          const inset = bevelSize * (edgeProfile?.chamfer ? 1 - t : 1 - Math.sin(t * Math.PI / 2));
+          const z = bevelThickness * (edgeProfile?.chamfer ? t : 1 - Math.cos(t * Math.PI / 2));
+          return { inset, z };
+        });
+        const rightSide: Point[] = [
+          ...lower.map(({ inset, z }): Point => [maxY - inset, z]),
+          ...[...lower].reverse().map(({ inset, z }): Point => [maxY - inset, height - z]),
+        ];
+        const profile: Point[] = [
+          ...rightSide,
+          ...[...rightSide].reverse().map(([y, z]): Point => [2 * centerY - y, z]),
+        ];
+        const section = CrossSection.ofPolygons([profile], 'Positive');
+        let prism: any = null;
+        let rotated: any = null;
+        let translated: any = null;
+        try {
+          prism = section.extrude(runEnd - runStart);
+          rotated = prism.rotate(90, 0, 90);
+          translated = rotated.translate(runStart, 0, 0);
+          const shaped = solid.intersect(translated);
+          solid.delete?.();
+          solid = shaped;
+        } finally {
+          translated?.delete?.();
+          rotated?.delete?.();
+          prism?.delete?.();
+          section.delete?.();
+        }
+      }
+      const geometry = meshToBufferGeometry(solid.getMesh());
+      geometry.translate(0, 0, -height / 2);
+      geometry.rotateZ(angle);
+      return geometry;
+    } finally {
+      if (wideGaps && bridge !== wideGaps) wideGaps.delete?.();
+    }
+  } finally {
+    solid?.delete?.();
+    if (bridge && bridge !== clippedGap) bridge.delete?.();
+    clippedGap?.delete?.();
+    expanded?.delete?.();
+    gap?.delete?.();
+    footprint?.delete?.();
+    contacts?.delete?.();
+    right?.delete?.();
+    left?.delete?.();
+  }
+}
+
+export async function manifoldUnionShapeInstances2D(
+  instances: ShapeInstance2D[],
+  curveSegments = 24,
+  slotProfiles: SlotProfile2D[] = [],
+): Promise<Array<Array<[number, number]>>> {
+  if (!instances.length) return [];
+
+  const wasm = await initManifold();
+  const { CrossSection } = wasm;
+  const sections: any[] = [];
+  let union: any = null;
+  let resultSection: any = null;
+
+  try {
+    for (const instance of instances) {
+      const polygons = shapeToPolygons(instance.shape, curveSegments, instance.transform);
+      if (polygons.length >= 1) {
+        sections.push(CrossSection.ofPolygons(polygons, 'Positive'));
+      }
+    }
+
+    if (!sections.length) return [];
+
+    if (sections.length === 1) {
+      union = sections.pop();
+    } else {
+      union = CrossSection.union(sections);
+      sections.forEach((section) => section.delete?.());
+      sections.length = 0;
+    }
+
+    resultSection = union;
+    union = null;
+    for (const profile of slotProfiles) {
+      if (resultSection.isEmpty()) break;
+      const slot = createSlotCrossSection(CrossSection, profile);
+      const next = resultSection.subtract(slot);
+      slot.delete?.();
+      resultSection.delete?.();
+      resultSection = next;
+    }
+    const decomposed = typeof resultSection.decompose === 'function'
+      ? resultSection.decompose()
+      : null;
+    const polygonSources = decomposed
+      ? decomposed.flatMap((component: any) => component.toPolygons())
+      : resultSection.toPolygons();
+    if (decomposed) decomposed.forEach((component: any) => component.delete?.());
+    const result = polygonSources.map((polygon: Array<[number, number]>) =>
+      dedupeLoop(polygon as unknown as Array<[number, number]>),
+    );
+    resultSection.delete?.();
+    resultSection = null;
+    return result.filter((polygon) => polygon.length >= 3);
+  } finally {
+    sections.forEach((section) => section.delete?.());
+    if (resultSection) resultSection.delete?.();
+    if (union) union.delete?.();
+  }
 }
 
 function normalizeLoop(

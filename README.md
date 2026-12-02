@@ -20,7 +20,6 @@ These proof-of-concept prints show assembled snowflakes created with the generat
 ![Finished snowflake 2](Pictures/Snowflake%202.jpg)
 ![Finished snowflake 3](Pictures/Snowflake%203.jpg)
 ![Finished snowflake 4](Pictures/Snowflake%204.jpg)
-![Finished snowflake 5](Pictures/Snowflake%205.jpg)
 
 The web edition runs in your browser; your projects and preferences remain in that browser unless you export or share them. No account or app-hosted project storage is required.
 
@@ -48,7 +47,7 @@ The plugin's **Config** panel explains where to find app settings and how to exp
 ## What You Can Do
 - Create designs/snowflakes from repeating text, per-letter adjustments, hubs, oscillating outlines, abstract patterns and fractals, and imported SVG artwork. SVG artwork can be repeated radially or placed once in the center.
 - Build one-, two-, or three-plane designs using Base, Cross, and Tilt planes. Choose whether edits apply to all planes or only the active plane.
-- Cut assembly slots in 2-plane or 3-plane mode. Optional slot bridges can help keep pieces connected along the slot wherever it meets the design; they can be disabled. **Slots work best with even arm counts.** With an odd number of arms, the planes may not interlock or remain connected as reliably; the app warns when you enable slots for an odd-arm design.
+- Cut assembly slots in 2-plane or 3-plane mode. Optional slot bridges fill gaps between mesh contacts along the slot, follow the plane's thickness and edge profile, and stop at the design's ends; they can be disabled. **Slots work best with even arm counts.** With an odd number of arms, the planes may not interlock or remain connected as reliably; the app warns when you enable slots for an odd-arm design.
 - Add a hanging ring to any plane from the 2D preview. Toggle it on for the active plane, adjust its size using the inner/outer diameter readout in mm, and drag the green ring into position; it is included in that plane’s 3D extrusion and exports.
 - Preview designs in 2D and 3D, inspect disconnected bodies, and adjust global geometry and appearance settings.
 - Export combined or individual planes as STL or 3MF, batch-export planes, and export 2D artwork as SVG or DXF. Selecting multiple planes for STL creates separate files; selecting multiple planes for 3MF creates one file with the planes laid flat side by side. Save and load project JSON files.
