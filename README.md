@@ -55,9 +55,11 @@ The plugin's **Config** panel explains where to find app settings and how to exp
 
 ## Assembly
 
-Test-fit the printed planes before applying adhesive. For a three-plane snowflake, assemble the **Base** plane first, then slide in the **Cross** plane, followed by the **Tilt** plane. Align each plane with its matching slots and press the pieces together gently; do not force a misaligned joint.
+Test-fit the printed planes before applying adhesive. For a three-plane snowflake, hold the **Base** plane, then slide in the **Cross** plane, followed by the **Tilt** plane. Align each plane with its matching slots and press the pieces together gently; do not force a misaligned joint.
 
-Assembly order pictures will be added here in a future update.
+![Animated example of the Base, Cross, and Tilt planes sliding together in order](assets/three-plane-assembly.gif)
+
+The animation shows an example with the default three-plane orientation. Slot positions and fit can vary with your design and settings, so check the slots on your own printed pieces.
 
 If the fit is a little loose, a few drops of super glue at the joints can hold the assembled snowflake together nicely. Let the glue set fully before handling or hanging the finished piece. You can also adjust the slot tolerance in the **Planes** tab and re-export the planes for a tighter or looser fit.
 
