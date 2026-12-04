@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import * as THREE from 'three';
+import type { SlotStrengthWarning } from '../utils/slotStrength';
 // @ts-ignore
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 // @ts-ignore
@@ -856,6 +857,7 @@ const XYZGizmo: React.FC<{
 // ─────────────────────────────────────────────────────────────────────────────
 interface Snowflake3DProps {
   config: SnowflakeConfig;
+  onSlotStrengthReport?: (configKey: string, warnings: SlotStrengthWarning[], failed: boolean) => void;
   generateMesh: (
     onProgress: (p: number) => void,
     overrideQuality?: DesignQuality,
@@ -1185,6 +1187,7 @@ export const BODIES_WORKER_CODE = [
 
 const Snowflake3D: React.FC<Snowflake3DProps> = ({
   config, generateMesh, color,
+  onSlotStrengthReport,
   undo, redo, canUndo, canRedo,
   initialDiameter, isVisible,
   identifyBodiesMode = false,
@@ -2278,6 +2281,11 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
         // Keep cached/export geometry immutable by operating on a preview clone.
         const groupFromGenerator = generatedGroup.clone(true);
         if (cancelled || loadToken !== hardStopTokenRef.current || !sceneRef.current) return;
+        onSlotStrengthReport?.(
+          configKey,
+          generatedGroup.userData.slotStrengthWarnings ?? [],
+          generatedGroup.userData.slotStrengthAnalysisFailed ?? false,
+        );
         onBodyRemovalsResetRef.current?.();
         setBodyRemovalError(null);
 

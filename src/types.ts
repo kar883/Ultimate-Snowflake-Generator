@@ -49,6 +49,35 @@ export interface AbstractConfig {
   roundedTips?: boolean;
 }
 
+export type CrystalPreset = 'stellar' | 'fern' | 'plate';
+export type CrystalGrowthZone = 'even' | 'inner' | 'outer';
+
+export interface CrystalConfig {
+  id?: string;
+  enabled: boolean;
+  preset: CrystalPreset;
+  secondaryEnabled?: boolean;
+  radius: number;
+  branchCount: number;
+  growthZone: CrystalGrowthZone;
+  variation: number;
+  seed: number;
+  minWidth: number;
+  armCount?: number;
+  armWidth?: number;
+  branchWidth?: number;
+  centerSize?: number;
+  sectorDepth?: number;
+  edgeNotches?: number;
+  secondaryCount?: number;
+  secondaryDensity?: number;
+  secondaryLength?: number;
+  secondaryAngle?: number;
+  secondaryBothSides?: boolean;
+  secondaryWidth?: number;
+  roundedTips?: boolean;
+}
+
 export interface UnderlineConfig {
   enabled: boolean;
   thickness: number;
@@ -197,6 +226,8 @@ export interface LayerConfig {
   secondaryEnabled: boolean;
   textGroups?: TextGroupConfig[];
   abstracts: AbstractConfig[];
+  crystal?: CrystalConfig;
+  crystals?: CrystalConfig[];
   hubs: HubConfig[];
   slotType: 'none' | 'half-back' | 'half-front' | 'third-back' | 'third-middle' | 'third-front' | 'custom';
   slotLengthAdjustment?: number;

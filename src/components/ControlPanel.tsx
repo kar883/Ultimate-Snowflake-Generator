@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback, useContext, createContext } from 'react';
 import { createPortal } from 'react-dom';
-import { SnowflakeConfig, TextGroupConfig, HubConfig, CharOffset, LayerConfig, AbstractConfig, DesignQuality, ShortcutConfig, ImageConfig, createDefaultImage } from '../types';
+import { SnowflakeConfig, TextGroupConfig, HubConfig, CharOffset, LayerConfig, AbstractConfig, CrystalConfig, CrystalGrowthZone, DesignQuality, ShortcutConfig, ImageConfig, createDefaultImage } from '../types';
+import { createCrystalOutline, createCrystalPreset, getLayerCrystals, randomizeCrystalSettings } from '../utils/crystalGeometry';
+import type { SlotStrengthWarning } from '../utils/slotStrength';
 import { CURSIVE_FONTS, FONT_TTF_URLS } from '../constants';
 import { SystemFontButton } from './LocalFontPicker';
 import { TooltipContext, InfoTooltip } from './Tooltip';
@@ -47,7 +49,8 @@ const Toggle: React.FC<{
   onChange: (checked: boolean) => void;
   activeColor?: string;
   className?: string;
-}> = ({ label, checked, onChange, activeColor = "text-sky-400", className = "" }) => {
+  ariaLabel?: string;
+}> = ({ label, checked, onChange, activeColor = "text-sky-400", className = "", ariaLabel }) => {
   const [localChecked, setLocalChecked] = useState(checked);
 
   useEffect(() => {
@@ -61,7 +64,7 @@ const Toggle: React.FC<{
   };
 
   return (
-    <label className={`flex items-center gap-2 cursor-pointer group ${className}`}>
+    <label className={`relative flex items-center gap-2 cursor-pointer group ${className}`}>
       <div className={`w-6 h-3 rounded-full border transition-colors relative ${checked ? 'bg-sky-600/20 border-sky-500/50' : 'bg-slate-800 border-white/10'}`}>
         <div className={`absolute top-0.5 left-0.5 w-1.5 h-1.5 rounded-full transition-all ${checked ? `bg-sky-400 translate-x-3` : 'bg-slate-500 translate-x-0'}`} />
       </div>
@@ -72,7 +75,8 @@ const Toggle: React.FC<{
       )}
       <input
         type="checkbox"
-        className="hidden"
+        className={ariaLabel ? "sr-only top-0 left-0" : "hidden"}
+        aria-label={ariaLabel}
         checked={localChecked}
         onChange={handleChange}
       />
@@ -116,7 +120,7 @@ const DESCRIPTIONS: Record<string, string> = {
   "Export": "Export the current design in the selected format. For selected planes, STL exports separate files; multi-plane 3MF exports one file with the planes laid flat side by side.",
   "Extrusion Depth": "The thickness of the snowflake planes in millimeters.",
   "In-Plane Scale": "Scales all plane geometry around the shared center without changing material thickness or slot width.",
-  "Global Boldness": "Makes all text, abstracts, hubs, and underlines appear bolder. Higher values make them thicker. Note: 3D boldness may not work properly with all fonts - some complex or decorative fonts may not render correctly.",
+  "Global Boldness": "Adds thickness to text, hubs, abstracts, underlines, and crystal arms and branches.",
   "Preview Resolution": "Controls the geometric detail of the 3D preview. Lower is faster, higher is smoother.",
   "Profile Shape": "Choose Fillet for rounded edges or Chamfer for flat, angled edges.",
   "Bevel Amount": "The distance the bevel extends from the edges.",
@@ -128,6 +132,27 @@ const DESCRIPTIONS: Record<string, string> = {
   "Free Floating Check": "Detects and highlights enabled planes that have no content, helping identify empty layers that might need adjustment.",
   "Phrase Content": "The text used to generate the snowflake's symmetrical arms. Leave blank for AI to randomly choose a word.",
   "Arms / Symmetry": "The number of times the text or shape repeats around the center.",
+  "Crystal Arms": "Number of crystal arms. Natural snow crystals typically have six.",
+  "Crystal Radius": "Distance from the center to the end of each main arm, before in-plane scaling.",
+  "Arm Width": "Width of the main arms before scaling; the minimum branch width also applies.",
+  "Branch Width": "Width of side branches before scaling; the minimum branch width also applies.",
+  "Minimum Branch Width": "Minimum width of arms and branches before scaling. Slots and bevels can leave less material.",
+  "Branch Pairs": "Maximum number of primary branch pairs on each arm; thick branches or limited space can reduce the count.",
+  "Crystal Rounded Tips": "Round the ends of the main arms, branches, and secondary offshoots.",
+  "Enable Secondary Offshoots": "Add smaller branches to the primary branches. Turn off to keep only primary branches.",
+  "Secondary Offshoots": "Maximum offshoots per side branch; fewer are added when there is not enough room.",
+  "Secondary Thickness": "Width of secondary offshoots before scaling, subject to minimum branch width and global boldness.",
+  "Secondary Density": "Controls how tightly the offshoots are spaced along each side branch.",
+  "Secondary Length": "Length of secondary offshoots. Paired offshoots can merge into other branches; one-sided offshoots are limited by available space.",
+  "Secondary Angle": "Direction of the secondary offshoots. Paired angles are measured from perpendicular to the primary branch; one-sided angles are measured from the main arm.",
+  "Offshoots on Both Sides": "Add mirrored secondary offshoots on both sides of each primary branch.",
+  "Center Size": "Center radius as a percentage of the crystal radius. It may grow to accommodate thick arms.",
+  "Growth Zone": "Changes branch lengths to emphasize growth near the center, near the tips, or evenly along each arm.",
+  "Imperfection": "Controls random variation between branches. At zero, corresponding arms are identical.",
+  "Crystal Random Seed": "Randomizes the selected crystal's settings, including minimum width. The same seed reproduces them.",
+  "Add Crystal": "Add a new independently editable crystal to this plane.",
+  "Sector Depth": "How far the plate is indented between its arms.",
+  "Edge Notches": "Depth of the notches along plate sectors. Set to zero for smooth edges.",
   "Outer Radius": "The measurement from the origin point to the outer most edge of the model.",
   "Radius Lock": "Forces the design to stay within your target size. When locked, changing fonts or spacing will move words inward or outward to maintain this exact size.",
   "Inner Radius": "The distance between the center of the snowflake and the start of the text.",
@@ -271,9 +296,10 @@ const DESCRIPTIONS: Record<string, string> = {
 // Helper function to get translated description
 const getDescription = (key: string, t?: (key: string) => string): string => {
   if (!t) return DESCRIPTIONS[key] || key;
-  const translatedKey = `${key}_desc`;
+  const canonicalKey = DESCRIPTIONS[key] ? key : Object.keys(DESCRIPTIONS).find(name => t(name) === key) ?? key;
+  const translatedKey = `${canonicalKey}_desc`;
   const translated = t(translatedKey);
-  return translated !== translatedKey ? translated : DESCRIPTIONS[key] || key;
+  return translated !== translatedKey ? translated : DESCRIPTIONS[canonicalKey] || key;
 };
 
 interface ExportMenuProps {
@@ -1027,7 +1053,7 @@ const CutSlotsMenu: React.FC<{
           : layer.secondaryEnabled && layer.secondary.enabled && (layer.secondary.arms || 0) > 0
             ? layer.secondary.arms
             : 6;
-        return armCount % 2 !== 0;
+        return armCount % 2 !== 0 || getLayerCrystals(layer).some(crystal => crystal.enabled && (crystal.armCount ?? 6) % 2 !== 0);
       });
       if (hasOddArmPlane) {
         setSuppressOddArmWarning(false);
@@ -1665,6 +1691,7 @@ const ControlRow: React.FC<{ label: string; children: React.ReactNode; onReset?:
 
 interface ControlPanelProps {
   hubBevelLimit?: { applied: number; requested: number; by: 'depth' | 'wall' } | null;
+  slotStrengthReport?: { warnings: SlotStrengthWarning[]; failed: boolean } | null;
   config: SnowflakeConfig;
   onUpdate: (updates: Partial<SnowflakeConfig>, commitTo3D?: boolean) => void;
   updateGroup: (group: 'primary' | 'secondary', updates: Partial<TextGroupConfig>, commitTo3D?: boolean) => void;
@@ -1672,6 +1699,7 @@ interface ControlPanelProps {
   updateTextGroups?: (newTextGroups: TextGroupConfig[], commitTo3D?: boolean) => void;
   updateHubs: (newHubs: HubConfig[], commitTo3D?: boolean) => void;
   updateAbstracts: (newAbstracts: AbstractConfig[], commitTo3D?: boolean) => void;
+  updateCrystals: (crystals: CrystalConfig[], commitTo3D?: boolean) => void;
   updateImages: (newImages: ImageConfig[], commitTo3D?: boolean) => void;
   onAiPolish: (mode: '3d' | '2d' | 'fractal', reset?: boolean) => void;
   aiLoading: boolean;
@@ -1706,15 +1734,38 @@ interface ControlPanelProps {
   startupSlotsEnabled?: boolean;
   startupLayersEnabled?: boolean[];
   onRestoreFactoryDefaults?: () => void;
-  activeTab: 'global' | 'text' | 'Letter Ctrl' | 'hubs' | 'abstract' | 'planes' | 'images';
-  onTabChange: (tab: 'global' | 'text' | 'Letter Ctrl' | 'hubs' | 'abstract' | 'planes' | 'images') => void;
+  activeTab: 'global' | 'text' | 'Letter Ctrl' | 'hubs' | 'abstract' | 'crystal' | 'planes' | 'images';
+  onTabChange: (tab: 'global' | 'text' | 'Letter Ctrl' | 'hubs' | 'abstract' | 'crystal' | 'planes' | 'images') => void;
 }
 
 const ControlPanel: React.FC<ControlPanelProps> = ({
   hubBevelLimit,
-  config, onUpdate, updateGroup, updateCharOffset, updateTextGroups, updateHubs, updateAbstracts, updateImages, onAiPolish, aiLoading, aiProgress, onExportSTL, onExport3MF, onExportLayerSTL, onExportLayer3MF, onExportSelectedLayersSTL, onExportSelectedLayers3MF, onEstimateExportStats, onPrecomputeExportStats, onExportAllLayersZip, onExport2D, exportLoading, exportLoadingKey, onFetchFont, onFontUpload, dynamicFonts, /* SLOT-DISABLED: onAutoConfigureSlots, calculateOptimalSlots, */ setViewMode, undo, redo, canUndo, canRedo, shortcuts, onUpdateShortcuts, onResetShortcuts, onOpenShortcutsModal, onSaveAsDefault, onSaveStartupSlots, onSaveStartupPlanes, startupSlotsEnabled, startupLayersEnabled, onRestoreFactoryDefaults, activeTab, onTabChange
+  slotStrengthReport,
+  config, onUpdate, updateGroup, updateCharOffset, updateTextGroups, updateHubs, updateAbstracts, updateCrystals, updateImages, onAiPolish, aiLoading, aiProgress, onExportSTL, onExport3MF, onExportLayerSTL, onExportLayer3MF, onExportSelectedLayersSTL, onExportSelectedLayers3MF, onEstimateExportStats, onPrecomputeExportStats, onExportAllLayersZip, onExport2D, exportLoading, exportLoadingKey, onFetchFont, onFontUpload, dynamicFonts, /* SLOT-DISABLED: onAutoConfigureSlots, calculateOptimalSlots, */ setViewMode, undo, redo, canUndo, canRedo, shortcuts, onUpdateShortcuts, onResetShortcuts, onOpenShortcutsModal, onSaveAsDefault, onSaveStartupSlots, onSaveStartupPlanes, startupSlotsEnabled, startupLayersEnabled, onRestoreFactoryDefaults, activeTab, onTabChange
 }) => {
   const { t } = useTranslation(config.language || 'en');
+  const renderSlotStrengthWarnings = () => {
+    if (!config.slotEnabled || !config.layers.some(layer => layer.enabled && getLayerCrystals(layer).some(crystal => crystal.enabled))) return null;
+    if (!slotStrengthReport) return <p className="text-xs text-slate-400" role="status">{t('Waiting for current slot strength analysis.')}</p>;
+    if (!slotStrengthReport.failed && slotStrengthReport.warnings.length === 0) return null;
+    return (
+      <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-100" role="status" data-slot-strength-warning>
+        {slotStrengthReport.failed && <p>{t('Slot strength analysis failed. Inspect the model in your slicer.')}</p>}
+        {slotStrengthReport.warnings.map(warning => {
+          const layer = config.layers.find(item => item.id === warning.layerId);
+          return (
+            <p key={warning.layerId} className={warning.cutThrough ? 'text-rose-300' : undefined}>
+              <strong>{layer?.name ?? t('Plane')}:</strong>{' '}
+              {warning.cutThrough
+                ? t('Slot cuts completely across a sampled section. Check for detached pieces.')
+                : <>{t('Thin material near a slot:')} {warning.width.toFixed(2)} mm.</>}
+            </p>
+          );
+        })}
+        <p>{t('Sampled estimate, not a strength guarantee. For a 0.4 mm FDM nozzle, consider at least 2 mm of material and check the slicer.')}</p>
+      </div>
+    );
+  };
   const tabContentRef = useRef<HTMLDivElement>(null);
   const isInitialLoad = useRef(true);
 
@@ -1727,6 +1778,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   const [selectedCharIndex, setSelectedCharIndex] = useState(0);
   const [selectedHubIndex, setSelectedHubIndex] = useState(0);
   const [selectedAbstractIndex, setSelectedAbstractIndex] = useState(0);
+  const [selectedCrystalIndex, setSelectedCrystalIndex] = useState(0);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [fontSearch, setFontSearch] = useState('');
   const [currentStats, setCurrentStats] = useState({ radius: 95, diameter: 190, activeGroupRadius: 95, activeGroupDiameter: 190 });
@@ -1898,6 +1950,11 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
       let maxRad = 0;
       activeLayer.hubs.forEach(h => { if (h.enabled) maxRad = Math.max(maxRad, h.outerRadius + (h.oscillationEnabled ? h.oscillationAmplitude : 0)); });
       activeLayer.abstracts.forEach(a => { if (a.enabled) maxRad = Math.max(maxRad, a.outerRadius + a.thickness / 2); });
+      getLayerCrystals(activeLayer).filter(crystal => crystal.enabled).forEach(crystal => {
+        createCrystalOutline(crystal, config.globalStrokeWeight).forEach(([x, y]) => {
+          maxRad = Math.max(maxRad, Math.hypot(x, y));
+        });
+      });
       const layerTextGroups = getLayerTextGroups(activeLayer);
       for (const group of layerTextGroups) {
         const extent = await getTextExtent(group);
@@ -1918,7 +1975,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
       setCurrentStats({ radius: safeMaxRad, diameter: safeMaxRad * 2, activeGroupRadius: safeActiveGroupRad, activeGroupDiameter: safeActiveGroupRad * 2 });
     };
     calcStats();
-  }, [config.layers, config.activeLayerIndex, getTextExtent, activeLayer, groupData]);
+  }, [config.layers, config.activeLayerIndex, config.globalStrokeWeight, getTextExtent, activeLayer, groupData]);
 
   const handleArmRadiusChange = (targetRad: number, commitTo3D: boolean = false) => {
     // Safety check for NaN values
@@ -2048,7 +2105,8 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
     disabled = false,
     defaultValue?: number,
     extraLabel?: React.ReactNode,
-    onSaveDefault?: () => void
+    onSaveDefault?: () => void,
+    descriptionKey?: string
   ) => {
     const safeValue = typeof value === 'number' && !isNaN(value) ? value : (defaultValue ?? min);
     const showRevert = defaultValue !== undefined && Math.abs(safeValue - defaultValue) > 0.01;
@@ -2064,7 +2122,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
            }}>
         <div className="flex justify-between items-center" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div className="flex items-center" style={{ display: 'flex', alignItems: 'center' }}>
-            <InfoTooltip label={label} description={getDescription(label, t)} />
+            <InfoTooltip label={label} description={getDescription(descriptionKey ?? label, t)} />
             {extraLabel}
             {showRevert && (
               <button
@@ -2123,9 +2181,11 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
         </div>
         <input
             type="range"
+            aria-label={label}
             min={min}
             max={max}
             step={step}
+            disabled={disabled}
             value={safeValue}
             onChange={(e) => onChange(Math.max(min, Math.min(max, parseFloat(e.target.value))), false)}
             onMouseUp={(e) => onChange(Math.max(min, Math.min(max, parseFloat((e.target as HTMLInputElement).value))), true)}
@@ -2158,6 +2218,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
     'Letter Ctrl': t('Letter Ctrl'),
     'hubs': t('hubs'),
     'abstract': t('abstract'),
+    'crystal': t('Crystal'),
     'planes': t('planes'),
     'images': 'Images'
   };
@@ -2188,8 +2249,8 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
       <div className="flex flex-col h-full" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
         {/* Tab Headers */}
         <div className="p-2 bg-slate-900/50 border-b border-white/5 shrink-0" style={{ padding: '8px', backgroundColor: 'rgba(15,23,42,0.5)', borderBottom: '1px solid rgba(255,255,255,0.05)', flexShrink: 0 }}>
-            <div className="grid grid-cols-7 gap-1" style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '4px' }}>
-              {(['global', 'text', 'Letter Ctrl', 'hubs', 'abstract', 'planes', 'images'] as const).map(tab => {
+            <div className="grid grid-cols-4 gap-1" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '4px' }}>
+              {(['global', 'text', 'Letter Ctrl', 'hubs', 'abstract', 'crystal', 'planes', 'images'] as const).map(tab => {
                  const isActive = activeTab === tab;
                  const btnActive = 'bg-sky-600 text-white border-sky-500';
                  const btnInactive = 'bg-slate-800 text-slate-400 border-white/10 hover:bg-slate-700 hover:text-white';
@@ -3032,6 +3093,141 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
           )}
 
 
+          {activeTab === 'crystal' && (
+            <div className="space-y-4 animate-in fade-in duration-200">
+              <div className={settingsHeaderClass}>
+                <span className={settingsHeaderDotClass} />
+                <span className={settingsHeaderLabelClass}>{t('Natural Crystal')}</span>
+              </div>
+              <p className="text-xs text-slate-400">
+                {t('Add a crystal without replacing your existing text or patterns. Natural crystals typically have six arms.')}
+              </p>
+              {renderSlotStrengthWarnings()}
+              {(() => {
+                const crystals = getLayerCrystals(activeLayer);
+                const selectedIndex = Math.min(selectedCrystalIndex, Math.max(0, crystals.length - 1));
+                const crystal = crystals[selectedIndex];
+                const update = (updates: Partial<CrystalConfig>, commit = true) =>
+                  updateCrystals(crystals.map((item, index) => index === selectedIndex ? { ...item, ...updates } : item), commit);
+                const zones: Array<{ value: CrystalGrowthZone; label: string }> = [
+                  { value: 'even', label: 'Even' },
+                  { value: 'inner', label: 'Inner' },
+                  { value: 'outer', label: 'Outer' },
+                ];
+                return (
+                  <>
+                    <div className="grid grid-cols-3 gap-2">
+                      {crystals.map((item, index) => (
+                        <div key={item.id ?? index} className="relative group flex h-7 rounded-lg border border-white/5 bg-slate-800">
+                          <button type="button" aria-pressed={selectedIndex === index}
+                            onClick={() => setSelectedCrystalIndex(index)}
+                            className={`flex-1 rounded-l-lg text-xs font-bold uppercase ${selectedIndex === index ? 'bg-sky-600 text-white' : 'text-slate-400'}`}>
+                            {t('Crystal')} {index + 1}
+                          </button>
+                          <button type="button" title={item.enabled ? t('Turn Off') : t('Turn On')}
+                            aria-label={`${item.enabled ? t('Turn Off') : t('Turn On')} ${t('Crystal')} ${index + 1}`}
+                            className={`px-1 text-[8px] font-black ${item.enabled ? 'text-emerald-300' : 'text-slate-300'}`}
+                            onClick={() => updateCrystals(crystals.map((entry, i) => i === index ? { ...entry, enabled: !entry.enabled } : entry), true)}>
+                            {item.enabled ? 'ON' : 'OFF'}
+                          </button>
+                          <button type="button" aria-label={`${t('Remove Crystal')} ${index + 1}`} title={t('Remove Crystal')}
+                            className="absolute top-0 right-0 translate-x-1/2 -translate-y-1/2 z-20 opacity-0 group-hover:opacity-100 w-3.5 h-3.5 rounded-full bg-rose-500 text-white text-[9px]"
+                            onClick={() => {
+                              updateCrystals(crystals.filter((_, i) => i !== index), true);
+                              setSelectedCrystalIndex(Math.max(0, selectedIndex > index ? selectedIndex - 1 : Math.min(selectedIndex, crystals.length - 2)));
+                            }}>X</button>
+                        </div>
+                      ))}
+                      <InfoTooltip label={t('Add Crystal')} description={getDescription('Add Crystal', t)} className="w-full">
+                      <button type="button" className="w-full h-8 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-bold uppercase hover:bg-emerald-500 hover:text-white"
+                        onClick={() => {
+                          const added = { ...createCrystalPreset('fern'), id: `crystal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, secondaryEnabled: false };
+                          updateCrystals([...crystals, added], true);
+                          setSelectedCrystalIndex(crystals.length);
+                        }}>
+                        {t('Add Crystal')}
+                      </button>
+                      </InfoTooltip>
+                    </div>
+                    {crystal && <>
+                    {crystal.preset === 'plate' && <p className="text-xs text-slate-400">{t('Legacy plate loaded. Remove it and add a crystal to replace it.')}</p>}
+                    <div className={settingsHeaderClass}>
+                      <span className={settingsHeaderDotClass} />
+                      <span className={settingsHeaderLabelClass}>{t('Crystal Settings')}</span>
+                    </div>
+                    {renderSlider(t('Crystal Radius'), crystal.radius, 40, 100, 1, (radius, commit) => update({ radius }, commit), 'mm', false, 60)}
+                    {renderSlider(t('Crystal Arms'), crystal.armCount ?? 6, 3, 12, 1, (armCount, commit) => update({ armCount: Math.round(armCount) }, commit), '', false, 6)}
+                    {renderSlider(t('Arm Width'), crystal.armWidth ?? Math.max(crystal.minWidth, crystal.radius * 0.055), 0.6, 15, 0.1, (armWidth, commit) => update({ armWidth }, commit), 'mm', false, 3.3)}
+                    {renderSlider(t('Center Size'), crystal.centerSize ?? 17, 1, 45, 1, (centerSize, commit) => update({ centerSize }, commit), '%', false, 17)}
+                    {crystal.preset !== 'plate' && (
+                      <div className="flex items-center justify-between">
+                        <InfoTooltip label={t('Rounded Tips')} description={getDescription('Crystal Rounded Tips', t)} />
+                        <Toggle label={crystal.roundedTips ? t('ON') : t('OFF')} ariaLabel={t('Rounded Tips')} checked={crystal.roundedTips ?? false} onChange={(roundedTips) => update({ roundedTips })} />
+                      </div>
+                    )}
+                    <div className={settingsHeaderClass}>
+                      <span className={settingsHeaderDotClass} />
+                      <span className={settingsHeaderLabelClass}>{t('Branching Structure')}</span>
+                    </div>
+                    {renderSlider(t('Branch Width'), crystal.branchWidth ?? crystal.minWidth, 0.6, 8, 0.1, (branchWidth, commit) => update({ branchWidth }, commit), 'mm', false, 1.2)}
+                    {renderSlider(t('Minimum Branch Width'), crystal.minWidth, 0.6, 3, 0.1, (minWidth, commit) => update({ minWidth }, commit), 'mm', false, 1.2)}
+                    {renderSlider(t('Branch Pairs'), crystal.branchCount, 2, 5, 1, (branchCount, commit) => update({ branchCount: Math.round(branchCount) }, commit), '', false, crystal.preset === 'fern' ? 5 : 3)}
+                    <InfoTooltip label={t('Growth Zone')} description={getDescription('Growth Zone', t)} />
+                    <div className="grid grid-cols-3 gap-1">
+                      {zones.map(({ value, label }) => (
+                        <button key={value} type="button" aria-pressed={crystal.growthZone === value}
+                          className={crystal.growthZone === value ? btnActive : btnInactive}
+                          onClick={() => update({ growthZone: value })}>
+                          {t(label)}
+                        </button>
+                      ))}
+                    </div>
+                    {crystal.preset !== 'plate' && <div className="space-y-4">
+                      <div className={settingsHeaderClass}>
+                        <span className={settingsHeaderDotClass} />
+                        <InfoTooltip label={t('Enable Secondary Offshoots')} description={getDescription('Enable Secondary Offshoots', t)}>
+                          <span className={settingsHeaderLabelClass}>{t('Secondary Offshoots')}</span>
+                        </InfoTooltip>
+                        <div className="ml-auto flex items-center shrink-0">
+                          <Toggle label={(crystal.secondaryEnabled ?? crystal.preset === 'fern') ? t('ON') : t('OFF')} ariaLabel={t('Enable Secondary Offshoots')} checked={crystal.secondaryEnabled ?? crystal.preset === 'fern'} onChange={(secondaryEnabled) => update({ secondaryEnabled })} />
+                        </div>
+                      </div>
+                    {(crystal.secondaryEnabled ?? crystal.preset === 'fern') && (
+                      <div className="space-y-4">
+                        {renderSlider(t('Secondary Offshoots'), crystal.secondaryCount ?? 2, 0, 5, 1, (secondaryCount, commit) => update({ secondaryCount: Math.round(secondaryCount) }, commit), '', false, 2)}
+                        {renderSlider(t('Secondary Thickness'), crystal.secondaryWidth ?? crystal.branchWidth ?? crystal.minWidth, 0.6, 8, 0.1, (secondaryWidth, commit) => update({ secondaryWidth }, commit), 'mm', false, crystal.branchWidth ?? crystal.minWidth)}
+                        {renderSlider(t('Secondary Density'), crystal.secondaryDensity ?? 100, 50, 200, 5, (secondaryDensity, commit) => update({ secondaryDensity }, commit), '%', false, 100)}
+                        {renderSlider(t('Secondary Length'), crystal.secondaryLength ?? 100, 0, 300, 5, (secondaryLength, commit) => update({ secondaryLength }, commit), '%', false, 100)}
+                        {renderSlider(t('Secondary Angle'), crystal.secondaryAngle ?? 0, -60, 60, 1, (secondaryAngle, commit) => update({ secondaryAngle }, commit), '°', false, 0)}
+                        <div className="flex items-center justify-between">
+                          <InfoTooltip label={t('Offshoots on Both Sides')} description={getDescription('Offshoots on Both Sides', t)} />
+                          <Toggle label={crystal.secondaryBothSides ? t('ON') : t('OFF')} ariaLabel={t('Offshoots on Both Sides')} checked={crystal.secondaryBothSides ?? false} onChange={(secondaryBothSides) => update({ secondaryBothSides })} />
+                        </div>
+                      </div>
+                    )}</div>}
+                    {crystal.preset === 'plate' && (
+                      <>
+                        {renderSlider(t('Sector Depth'), crystal.sectorDepth ?? 0, 0, 85, 1, (sectorDepth, commit) => update({ sectorDepth }, commit), '%', false, 18)}
+                        {renderSlider(t('Edge Notches'), crystal.edgeNotches ?? 0, 0, 60, 1, (edgeNotches, commit) => update({ edgeNotches }, commit), '%', false, 8)}
+                      </>
+                    )}
+                        <div className={settingsHeaderClass}>
+                          <span className={settingsHeaderDotClass} />
+                          <span className={settingsHeaderLabelClass}>{t('Crystal Variation')}</span>
+                        </div>
+                        {renderSlider(t('Imperfection'), crystal.variation, 0, 50, 1, (variation, commit) => update({ variation }, commit), '%', false, 10)}
+                        {renderSlider(t('Random Seed'), crystal.seed, 1, 9999, 1, (seed, commit) => update(randomizeCrystalSettings(crystal, Math.round(seed)), commit), '', false, 1234, undefined, undefined, 'Crystal Random Seed')}
+                        <p className="text-xs text-slate-400">{t('Changing the seed randomizes crystal settings, including minimum width. The same seed and preset reproduce the settings.')}</p>
+                    <p className="text-xs text-slate-400">
+                      {t('Minimum width applies before in-plane scaling. Bevels and slots can narrow or split parts; wider strokes can reduce branching. Check the final print in your slicer.')}
+                    </p>
+                    </>}
+                  </>
+                );
+              })()}
+            </div>
+          )}
+
           {activeTab === 'images' && (
             <div className="space-y-4 animate-in fade-in duration-200">
 
@@ -3600,6 +3796,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                 </div>
                 {config.slotEnabled && (
                     <div className="p-3 bg-slate-800/30 rounded-xl border border-white/5 space-y-4 mt-4">
+                        {renderSlotStrengthWarnings()}
                         <div className={settingsHeaderClass}>
                           <div className={settingsHeaderDotClass}></div>
                           <span className={settingsHeaderLabelClass}>{t('All Planes')}</span>

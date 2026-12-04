@@ -624,7 +624,8 @@ export async function manifoldFilletPrism(
   bevel: number,
   segments: number,
   chamfer: boolean,
-  curveSegments: number
+  curveSegments: number,
+  repairCollinearCaps = false
 ): Promise<FilletPrismResult> {
   const wasm = await initManifold();
   const { CrossSection } = wasm;
@@ -718,10 +719,49 @@ export async function manifoldFilletPrism(
     });
 
     // Caps reuse the original outline's triangulation; vertices keep their indices.
-    const faces = THREE.ShapeUtils.triangulateShape(
-      contours[0].map((p) => new THREE.Vector2(p[0], p[1])),
-      contours.slice(1).map((h) => h.map((p) => new THREE.Vector2(p[0], p[1])))
-    );
+    const faces: number[][] = repairCollinearCaps
+      ? wasm.triangulate(contours, 1e-8, false)
+      : THREE.ShapeUtils.triangulateShape(
+          contours[0].map((p) => new THREE.Vector2(p[0], p[1])),
+          contours.slice(1).map((h) => h.map((p) => new THREE.Vector2(p[0], p[1])))
+        );
+    if (repairCollinearCaps) {
+      // Replace zero-area cap faces by splitting their neighbor along the longest edge.
+      const vertices = contours.flatMap((contour, index) => contour.map((_, vertex) => {
+        const offset = (ringStart[index][0] + vertex) * 3;
+        return [Math.fround(positions[offset]), Math.fround(positions[offset + 1])];
+      }));
+      let repairsRemaining = faces.length * 2;
+      for (let i = 0; i < faces.length; i++) {
+        const face = faces[i];
+        const [a, b, c] = face.map(index => vertices[index]);
+        const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if (area !== 0) continue;
+
+        const lengths = face.map((vertex, edge) => {
+          const next = face[(edge + 1) % 3];
+          return (vertices[vertex][0] - vertices[next][0]) ** 2 + (vertices[vertex][1] - vertices[next][1]) ** 2;
+        });
+        const edge = lengths.indexOf(Math.max(...lengths));
+        const start = face[edge], end = face[(edge + 1) % 3], middle = face[(edge + 2) % 3];
+        const neighbor = faces.findIndex((other, index) =>
+          index !== i && other.includes(start) && other.includes(end)
+        );
+        if (neighbor < 0 || repairsRemaining-- <= 0) {
+          throw new Error('Unable to repair a degenerate crystal cap');
+        }
+        const adjacent = faces[neighbor];
+        const adjacentEdge = adjacent.findIndex((vertex, index) =>
+          (vertex === start && adjacent[(index + 1) % 3] === end)
+          || (vertex === end && adjacent[(index + 1) % 3] === start)
+        );
+        const from = adjacent[adjacentEdge], to = adjacent[(adjacentEdge + 1) % 3], opposite = adjacent[(adjacentEdge + 2) % 3];
+        faces[neighbor] = [from, middle, opposite];
+        faces.push([middle, to, opposite]);
+        faces.splice(i, 1);
+        i--;
+      }
+    }
     const offsets: number[] = [];
     let acc = 0;
     contours.forEach((c) => { offsets.push(acc); acc += c.length; });

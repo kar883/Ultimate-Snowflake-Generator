@@ -39,6 +39,9 @@ e2e/*
 !e2e/disconnected-bodies.spec.ts
 !e2e/vector-slot-export.spec.ts
 !e2e/bridge-contact.spec.ts
+!e2e/crystal.spec.ts
+!e2e/crystalGeometry.spec.ts
+!e2e/slotStrength.spec.ts
 e2e/**/*.spec.ts-snapshots/
 
 # Local test run outputs

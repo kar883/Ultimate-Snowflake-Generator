@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { AppearanceSettings, SnowflakeConfig, TextGroupConfig, HubConfig, CharOffset, LayerConfig, AbstractConfig, DesignQuality, UnderlineConfig, ShortcutConfig, ImageConfig, createDefaultImage, getHangingRingDimensions } from './types';
+import { AppearanceSettings, SnowflakeConfig, TextGroupConfig, HubConfig, CharOffset, LayerConfig, AbstractConfig, CrystalConfig, DesignQuality, UnderlineConfig, ShortcutConfig, ImageConfig, createDefaultImage, getHangingRingDimensions } from './types';
 import { CURSIVE_FONTS, FONT_TTF_URLS, BOLD_FONT_URLS, BOLD_FONT_THRESHOLD } from './constants';
 import { useFontPreloader } from './utils/fontPreloader';
 import ControlPanel from './components/ControlPanel';
@@ -51,6 +51,8 @@ import { useTranslation } from './translations';
 import { getAdjustedGlyphPathCommands, getPathCommandBounds, makePathFromCommands } from './utils/textControl';
 import { simplifyStraightSegments } from './utils/simplifyStraightSegments';
 import { getHubOutlinePoints } from './utils/hubGeometry';
+import { createCrystalOutline, createCrystalShape, getLayerCrystals, validateCrystalConfig } from './utils/crystalGeometry';
+import { analyzeSlotStrength, type SlotStrengthWarning } from './utils/slotStrength';
 // @ts-ignore
 // import { fillHolesManifold } from './holeFillingRepair'; // Temporarily commented
 import { geometryCache, makeTextKey, makeHubKey, makeAbstractKey, /*makeSlotKey,*/ getOrCreateGeometry, clearGeometryCache, modelCache3D, modelCache2D, hashConfig, /*slotCutCache,*/ makeUnderlineKey } from './geometryCache';
@@ -945,6 +947,10 @@ const getSlotArmCount = (layer: LayerConfig): number => {
   }
   if (layer.secondaryEnabled && layer.secondary.enabled && (layer.secondary.arms || 0) > 0) {
     return Math.max(1, layer.secondary.arms || 0);
+  }
+  const crystal = getLayerCrystals(layer).find(item => item.enabled);
+  if (crystal) {
+    return crystal.armCount ?? 6;
   }
   return 6;
 };
@@ -3539,6 +3545,11 @@ const loadStartupStateBase = (): SnowflakeConfig => {
       slotBakedProfileEnabled: true,
       manifoldExact: true,
       layers: (Array.isArray(parsed.layers) ? parsed.layers : factory.layers).map((layer, idx) => {
+        if (layer.crystal !== undefined) validateCrystalConfig(layer.crystal);
+        if (layer.crystals !== undefined) {
+          if (!Array.isArray(layer.crystals)) throw new Error('Invalid crystal collection in project');
+          layer.crystals.forEach(validateCrystalConfig);
+        }
         const normalizedLayer: LayerConfig = {
           ...(factory.layers[idx] ?? createDefaultLayer(`layer-${idx + 1}`, `Plane ${idx + 1}`)),
           ...layer,
@@ -3818,6 +3829,15 @@ const App: React.FC = () => {
   }, []);
   const [config3D, setConfig3D] = useState<SnowflakeConfig>(() => initialState);
   const [rendered3DConfig, setRendered3DConfig] = useState<SnowflakeConfig>(() => initialState);
+  const [slotStrengthReport, setSlotStrengthReport] = useState<{
+    configKey: string;
+    warnings: SlotStrengthWarning[];
+    failed: boolean;
+  } | null>(null);
+  const receiveSlotStrengthReport = useCallback((configKey: string, warnings: SlotStrengthWarning[], failed: boolean) => {
+    setSlotStrengthReport({ configKey, warnings, failed });
+  }, []);
+  const currentSlotStrengthReport = slotStrengthReport?.configKey === JSON.stringify(config) ? slotStrengthReport : null;
   // Guarded setter based on full serialized config so 3D never misses updates.
   const lastRendered3DSerialized = useRef<string>(JSON.stringify(initialState));
   const emergencyStopSeqRef = useRef(0);
@@ -3829,7 +3849,7 @@ const App: React.FC = () => {
     setRendered3DConfig(next);
   }, []);
   const [designDiameter, setDesignDiameter] = useState(0);
-  const [activeTab, setActiveTab] = useState<'global' | 'text' | 'Letter Ctrl' | 'hubs' | 'abstract' | 'planes' | 'images'>('text');
+  const [activeTab, setActiveTab] = useState<'global' | 'text' | 'Letter Ctrl' | 'hubs' | 'abstract' | 'crystal' | 'planes' | 'images'>('text');
   const [shortcuts, setShortcuts] = useState<ShortcutConfig>(DEFAULT_SHORTCUTS);
   const [language, setLanguage] = useState<string>('en');
   const { t } = useTranslation(language);
@@ -4457,6 +4477,13 @@ const App: React.FC = () => {
                     if (r > maxR) maxR = r;
                 }
             }
+            for (const crystal of getLayerCrystals(layer)) {
+              if (crystal.enabled) {
+                for (const [x, y] of createCrystalOutline(crystal, config.globalStrokeWeight)) {
+                    maxR = Math.max(maxR, Math.hypot(x, y) + bevelPadding);
+                }
+              }
+            }
             // Text
             for (const group of [layer.primary, layer.secondary]) {
                 if (group.enabled && group.text) {
@@ -4932,6 +4959,16 @@ const App: React.FC = () => {
     }, commitTo3D);
   }, [config.layers, config.activeLayerIndex, config.syncAllLayers, handleUpdateConfig]);
 
+  const updateCrystals = useCallback((crystals: CrystalConfig[], commitTo3D: boolean = false) => {
+    handleUpdateConfig({
+      layers: config.layers.map((layer, idx) =>
+        idx === config.activeLayerIndex || config.syncAllLayers
+          ? { ...layer, crystal: undefined, crystals: crystals.map(crystal => ({ ...crystal })) }
+          : layer
+      ),
+    }, commitTo3D);
+  }, [config.layers, config.activeLayerIndex, config.syncAllLayers, handleUpdateConfig]);
+
   const updateImages = useCallback((newImages: ImageConfig[], commitTo3D: boolean = false) => {
     handleUpdateConfig({
         layers: config.layers.map((layer, idx) => {
@@ -5000,7 +5037,9 @@ const App: React.FC = () => {
     // Check cache first unless this is an explicit force-refresh run.
     if (generationMode !== 'refresh') {
       const cached = modelCache3D.get(meshKey);
-      if (cached) {
+      const needsSlotStrength = generationMode === 'preview' && config.slotEnabled
+        && config.layers.some(layer => layer.enabled && getLayerCrystals(layer).some(crystal => crystal.enabled));
+      if (cached && (!needsSlotStrength || cached.userData.slotStrengthAnalyzed)) {
         onProgress(1);
         return cached;
       }
@@ -5131,6 +5170,9 @@ const App: React.FC = () => {
     };
 
     const group = new THREE_ACTUAL.Group();
+    group.userData.slotStrengthWarnings = [];
+    group.userData.slotStrengthAnalysisFailed = false;
+    group.userData.slotStrengthAnalyzed = generationMode === 'preview' || generationMode === 'refresh';
     // Keep full enabled context for slot mating logic, while optionally exporting
     // only a subset of planes.
     const slotContextLayers = config.layers.filter(l => l.enabled);
@@ -5160,6 +5202,8 @@ const App: React.FC = () => {
       secondaryEnabled: layer.secondaryEnabled,
       hubs: layer.hubs,
       abstracts: layer.abstracts,
+      crystal: layer.crystal,
+      crystals: layer.crystals,
       images: layer.images,
       hangingRing: layer.hangingRing,
       slotLengthAdjustment: layer.slotLengthAdjustment,
@@ -5297,6 +5341,9 @@ const App: React.FC = () => {
       const layerGeometries: THREE_ACTUAL.BufferGeometry[] = [];
       const scaleIndependentGeometries = new Set<THREE_ACTUAL.BufferGeometry>();
       const layerShapeInstances: ShapeInstance2D[] = [];
+      const crystalShapes = new Set<THREE_ACTUAL.Shape>();
+      let crystalGeometry: THREE_ACTUAL.BufferGeometry | null = null;
+      const enabledCrystals = getLayerCrystals(layer).filter(crystal => crystal.enabled);
       const addShapeInstances = (
         shapes: THREE_ACTUAL.Shape[],
         transform: THREE_ACTUAL.Matrix3,
@@ -6141,6 +6188,30 @@ const App: React.FC = () => {
       }
       await processHubs(layer.hubs);
       processAbstracts(layer.abstracts);
+      const crystalGeometries: THREE_ACTUAL.BufferGeometry[] = [];
+      for (const crystal of enabledCrystals) {
+        const shape = createCrystalShape(crystal, config.globalStrokeWeight);
+        const result = await manifoldFilletPrism(
+          shape, effectiveDepth, config.bevelEnabled ? bevelPerSide : 0,
+          config.bevelSegments, config.bevelType === 'chamfer', curveSeg, true,
+        );
+        result.geometry.translate(0, 0, -effectiveDepth / 2);
+        crystalShapes.add(shape);
+        crystalGeometries.push(result.geometry);
+        addShapeInstances([shape], new THREE_ACTUAL.Matrix3());
+      }
+      if (crystalGeometries.length > 0) {
+        if (crystalGeometries.length === 1) {
+          crystalGeometry = crystalGeometries[0];
+        } else {
+          try {
+            crystalGeometry = await manifoldUnionGeometries(crystalGeometries);
+          } finally {
+            crystalGeometries.forEach(geometry => geometry.dispose());
+          }
+        }
+        layerGeometries.push(crystalGeometry);
+      }
       processImages(layer.images);
       if (layer.hangingRing?.enabled) {
         const { innerDiameter, outerDiameter } = getHangingRingDimensions(layer.hangingRing);
@@ -6242,7 +6313,7 @@ const App: React.FC = () => {
                   allowRepair: generationMode !== 'preview',
                   failOnUncut: generationMode === 'export',
                   logTopologyWarnings: generationMode !== 'preview',
-                  useBakedProfile: config.slotBakedProfileEnabled ?? DEFAULT_BAKED_PROFILE_SLOT_ENABLED,
+                  useBakedProfile: enabledCrystals.length === 0 && (config.slotBakedProfileEnabled ?? DEFAULT_BAKED_PROFILE_SLOT_ENABLED),
                 },
                 signal
               );
@@ -6270,7 +6341,7 @@ const App: React.FC = () => {
             });
           };
 
-          if (interactiveSlotPreview && !config.manifoldExact) {
+          if (interactiveSlotPreview && !config.manifoldExact && enabledCrystals.length === 0) {
             // Hot path for interactive 3D preview: avoid manifold pre-union/extrude,
             // which can freeze on dense glyph meshes. Go straight to worker-first cut.
             layerGeometries.forEach((g) => {
@@ -6331,17 +6402,19 @@ const App: React.FC = () => {
           // one closed profile before extrusion and preserves the same bevel.
           // SVG images do not currently register 2D shape instances, so retain the
           // profiled-solid fallback for layers containing them.
+          // Keep the crystal's existing edge profile instead of smoothing a new
+          // extrusion, which deforms its narrow branches.
           const canUseFlat2DPreUnion = !slotUsesBeveledSolids || !hasEnabledImages;
           // For interactive slot preview, always prefer worker-first cutting.
           // Manifold on very dense text meshes can OOM and stall the UI.
-          const preferWorkerPreviewCut = !config.manifoldExact && (interactiveSlotPreview || forceWorkerSlotCut);
+          const preferWorkerPreviewCut = enabledCrystals.length === 0 && !config.manifoldExact && (interactiveSlotPreview || forceWorkerSlotCut);
           const hasSharpStarHub = layer.hubs.some((hub) => hub.enabled && hub.shape === 'star');
-          const buildFlat2DUnion = () => {
+          const buildFlat2DUnion = (instances = layerShapeInstances) => {
             // Curve divisions per Bezier segment and bevel refinement length scale with quality.
             const slotUnionCurveSegments = qualityToUse === 'low' ? 12 : qualityToUse === 'med' ? 16 : 24;
             const minRefineEdgeLength = qualityToUse === 'low' ? 0.8 : qualityToUse === 'med' ? 0.55 : 0.35;
             return manifoldUnionAndExtrudeShapeInstances(
-              scaleShapeInstancesInPlane(layerShapeInstances, inPlaneScale),
+              scaleShapeInstancesInPlane(instances, inPlaneScale),
               effectiveDepth,
               slotUnionCurveSegments,
               {
@@ -6366,7 +6439,19 @@ const App: React.FC = () => {
               throw new Error(`Manifold-exact: no 2D shapes available for ${layer.name}`);
             }
             if (canUseFlat2DPreUnion && layerShapeInstances.length > 0) {
-              unioned2DLayerGeo = await buildFlat2DUnion();
+              const otherInstances = crystalShapes.size
+                ? layerShapeInstances.filter(instance => !crystalShapes.has(instance.shape))
+                : layerShapeInstances;
+              if (crystalGeometry && otherInstances.length > 0 && !hasEnabledImages) {
+                const otherGeometry = await buildFlat2DUnion(otherInstances);
+                try {
+                  unioned2DLayerGeo = await manifoldUnionGeometries([otherGeometry, crystalGeometry]);
+                } finally {
+                  otherGeometry.dispose();
+                }
+              } else if (!crystalGeometry) {
+                unioned2DLayerGeo = await buildFlat2DUnion();
+              }
             }
           } catch (shapeUnionErr) {
             if (config.manifoldExact) {
@@ -6390,7 +6475,7 @@ const App: React.FC = () => {
             } catch (unionErr) {
               if (config.manifoldExact) {
                 try {
-                  if (slotUsesBeveledSolids || layerShapeInstances.length === 0) throw unionErr;
+                  if (crystalGeometry || slotUsesBeveledSolids || layerShapeInstances.length === 0) throw unionErr;
                   unioned2DLayerGeo = await buildFlat2DUnion();
                 } catch (fallbackErr) {
                   if (generationMode !== 'export' && generationMode !== 'validation') {
@@ -6424,7 +6509,7 @@ const App: React.FC = () => {
 
           if (unioned2DLayerGeo) {
             try {
-              const unioned2DBaseIsManifold = config.manifoldExact || !config.bevelEnabled;
+              const unioned2DBaseIsManifold = !!crystalGeometry || config.manifoldExact || !config.bevelEnabled;
               cutLayerGeo = await cutWithSlotCache(unioned2DLayerGeo, false, {
                 baseIsManifold: unioned2DBaseIsManifold,
                 preferWorker: preferWorkerPreviewCut,
@@ -6462,6 +6547,7 @@ const App: React.FC = () => {
             } catch (mergedCutErr) {
               if (generationMode === 'export' || generationMode === 'validation') throw mergedCutErr;
               console.warn(`Manifold slot cut failed for ${layer.name}; keeping uncut geometry`, mergedCutErr);
+              if (enabledCrystals.length > 0 && group.userData.slotStrengthAnalyzed) group.userData.slotStrengthAnalysisFailed = true;
               // Normalize the fallback geometry so downstream repair (which requires indexed geometry) can work.
               // Non-indexed geometry (3 unique verts per triangle) makes surgicalSlotRepair a no-op.
               const fallbackNorm = mergedLayerGeo.clone();
@@ -6572,6 +6658,23 @@ const App: React.FC = () => {
           }
         }
 
+        if (config.slotEnabled && enabledCrystals.length > 0 && group.userData.slotStrengthAnalyzed) {
+          try {
+            const diameter = getGeometryDiameter(mergedLayerGeo);
+            const rotation = -(layer.primary.rotationOffset ?? 0);
+            const profiles = createSlotProfilesForLayer(
+              layer, slotContextIndex, slotContextLayers, config, config.extrusionDepth, diameter,
+              measureRearReach(mergedLayerGeo, rotation, 1e6) + 0.5,
+              measureRearReach(mergedLayerGeo, 180 + rotation, 1e6) + 0.5,
+            );
+            const warning = analyzeSlotStrength(layer.id, mergedLayerGeo, cutSourceGeo, profiles);
+            if (warning) group.userData.slotStrengthWarnings.push(warning);
+          } catch (error) {
+            console.warn(`Could not analyze slot strength for ${layer.name}`, error);
+            group.userData.slotStrengthAnalysisFailed = true;
+          }
+        }
+
         if (canReuseSyncedPlanes && lIdx === 0 && !syncedTemplateGeo) {
           syncedTemplateGeo = cutSourceGeo.clone();
         }
@@ -6624,6 +6727,12 @@ const App: React.FC = () => {
         }
 
         cutSourceGeo.dispose();
+
+        if (config.slotEnabled && enabledCrystals.length > 0 && (generationMode === 'preview' || generationMode === 'refresh')) {
+          const creased = BufferGeometryUtils.toCreasedNormals(finalGeo, Math.PI / 3) as THREE_ACTUAL.BufferGeometry;
+          finalGeo.dispose();
+          finalGeo = creased;
+        }
 
         if (finalGeo && finalGeo.attributes && finalGeo.attributes.position && finalGeo.attributes.position.count > 0) {
           const mesh = new THREE_ACTUAL.Mesh(finalGeo);
@@ -7708,6 +7817,8 @@ const App: React.FC = () => {
         }
 
         const textInstances: ShapeInstance2D[] = [];
+        const enabledCrystals = getLayerCrystals(layer).filter(crystal => crystal.enabled);
+        enabledCrystals.forEach(crystal => textInstances.push({ shape: createCrystalShape(crystal, config.globalStrokeWeight) }));
         textGroups.forEach((group) => {
           if (!group.enabled || !group.text) return;
           const font = fonts[group.fontFamily.replace(/'/g, '').split(',')[0].trim()];
@@ -7763,17 +7874,39 @@ const App: React.FC = () => {
 
         const slotContextIndex = enabledLayers.findIndex((plane) => plane.id === layer.id);
         const planeIndex = config.layers.findIndex((plane) => plane.id === layer.id);
+        const crystalPolygons = enabledCrystals.length > 0 && config.slotEnabled
+          ? await manifoldUnionShapeInstances2D(textInstances, 24)
+          : null;
+        const crystalPoints = crystalPolygons?.flat() ?? [];
+        const crystalDiameter = crystalPoints.length > 0
+          ? crystalPoints.reduce((maximum, [x, y]) => Math.max(maximum, Math.abs(x), Math.abs(y)), 0) * 2 * inPlaneScale
+          : 200;
+        const slotAngle = (layer.primary.rotationOffset ?? 0) * Math.PI / 180;
+        const [rearReach, forwardReach] = crystalPoints.reduce(([rear, forward], [x, y]) => {
+          const projection = (x * Math.cos(slotAngle) - y * Math.sin(slotAngle)) * inPlaneScale;
+          return [Math.max(rear, -projection), Math.max(forward, projection)];
+        }, [0, 0]);
         const slotProfiles = config.slotEnabled && slotContextIndex >= 0
           ? createSlotProfilesForLayer(
               layer,
-              planeIndex >= 0 ? planeIndex : slotContextIndex,
+              crystalPolygons ? slotContextIndex : (planeIndex >= 0 ? planeIndex : slotContextIndex),
               enabledLayers,
               config,
               config.extrusionDepth,
-              200,
+              crystalDiameter,
+              crystalPoints.length ? rearReach + 0.5 : 0,
+              crystalPoints.length ? forwardReach + 0.5 : 0,
             ).filter((_, profileIndex) =>
               !(slotContextIndex === 2 && enabledLayers.length === 3 && profileIndex === 2)
-            )
+            ).map((profile) => crystalPolygons ? {
+              ...profile,
+              length: profile.length / inPlaneScale,
+              width: profile.width / inPlaneScale,
+              xOffset: profile.xOffset === undefined ? undefined : profile.xOffset / inPlaneScale,
+              yOffset: profile.yOffset === undefined ? undefined : profile.yOffset / inPlaneScale,
+              chamferStart: profile.chamferStart === undefined ? undefined : profile.chamferStart / inPlaneScale,
+              chamferEnd: profile.chamferEnd === undefined ? undefined : profile.chamferEnd / inPlaneScale,
+            } : profile)
           : [];
         const mergedPolygons = await manifoldUnionShapeInstances2D(textInstances, 24, slotProfiles);
 
@@ -8025,6 +8158,11 @@ const App: React.FC = () => {
           slotBakedProfileEnabled: true,
           manifoldExact: true,
           layers: (Array.isArray(loaded.layers) ? loaded.layers : factory.layers).map((layer, idx) => {
+            if (layer.crystal !== undefined) validateCrystalConfig(layer.crystal);
+            if (layer.crystals !== undefined) {
+              if (!Array.isArray(layer.crystals)) throw new Error('Invalid crystal collection in project');
+              layer.crystals.forEach(validateCrystalConfig);
+            }
             const normalizedLayer: LayerConfig = {
               ...(factory.layers[idx] ?? createDefaultLayer(`layer-${idx + 1}`, `Plane ${idx + 1}`)),
               ...layer,
@@ -8949,6 +9087,7 @@ const App: React.FC = () => {
                     </div>
                     <ControlPanel
                         hubBevelLimit={hubBevelLimit}
+                        slotStrengthReport={currentSlotStrengthReport}
                         config={config}
                         onUpdate={handleUpdateConfig}
                         updateGroup={updateGroup}
@@ -8956,6 +9095,7 @@ const App: React.FC = () => {
                         updateTextGroups={updateTextGroups}
                         updateHubs={updateHubs}
                         updateAbstracts={updateAbstracts}
+                        updateCrystals={updateCrystals}
                         updateImages={updateImages}
                         onAiPolish={handleAiPolish}
                         aiLoading={aiLoading}
@@ -9004,6 +9144,7 @@ const App: React.FC = () => {
                     <div className={`absolute inset-0 w-full h-full transition-opacity duration-300 ${viewMode === '2d' ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'}`}>
                         <SnowflakePreview
                             config={config}
+                            slotStrengthWarnings={currentSlotStrengthReport?.warnings ?? []}
                             globalColor={config.color}
                             globalBevel={config.bevelEnabled}
                             globalBevelAmount={config.bevelAmount}
@@ -9030,6 +9171,7 @@ const App: React.FC = () => {
                     <div className={`absolute inset-0 w-full h-full transition-opacity duration-300 ${viewMode === '3d' ? 'opacity-100 z-10' : 'opacity-0 z-0'}`}>
                         <Snowflake3D
                           config={rendered3DConfig}
+                            onSlotStrengthReport={receiveSlotStrengthReport}
                             generateMesh={generateMesh}
                             color={config.color}
                             undo={undo}

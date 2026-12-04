@@ -3,6 +3,8 @@ import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react'
 import { SnowflakeConfig, LayerConfig, TextGroupConfig, HubConfig, AbstractConfig, ShortcutConfig, ImageConfig, getHangingRingDimensions } from '../types';
 import { FONT_TTF_URLS } from '../constants';
 import { getHubOutlinePoints } from '../utils/hubGeometry';
+import { createCrystalContours, getLayerCrystals } from '../utils/crystalGeometry';
+import type { SlotStrengthWarning } from '../utils/slotStrength';
 import opentype from 'opentype.js';
 import { InfoTooltip } from './Tooltip';
 import { modelCache2D, hashConfig } from '../geometryCache';
@@ -28,6 +30,7 @@ const getDescription = (key: string, t?: (key: string) => string): string => {
 
 interface SnowflakePreviewProps {
   config: SnowflakeConfig;
+  slotStrengthWarnings?: SlotStrengthWarning[];
   globalColor: string;
   globalBevel: boolean;
   globalBevelAmount: number;
@@ -69,7 +72,7 @@ const getLayerTextGroups = (layer: LayerConfig): TextGroupConfig[] => {
 };
 
 const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
-  config, globalColor, globalBevel, globalBevelAmount, globalThickness, slotEnabled, slotLength, slotWidth, svgRef, dynamicFonts, undo, redo, canUndo, canRedo, calculatedDiameter, shortcuts, fontsPreloaded, activeLayerId, syncAllLayers = true, highlightActivePlaneOnly = false, backgroundColor = '#020617', onUpdateConfig
+  config, slotStrengthWarnings = [], globalColor, globalBevel, globalBevelAmount, globalThickness, slotEnabled, slotLength, slotWidth, svgRef, dynamicFonts, undo, redo, canUndo, canRedo, calculatedDiameter, shortcuts, fontsPreloaded, activeLayerId, syncAllLayers = true, highlightActivePlaneOnly = false, backgroundColor = '#020617', onUpdateConfig
 }) => {
   const { t } = useTranslation(config.language || 'en');
   // Use a ref for the font cache so loading a font never triggers an infinite
@@ -748,7 +751,10 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
     const layerTextGroups = getLayerTextGroups(layer);
     const firstEnabledTextGroup = layerTextGroups.find(g => g.enabled && (g.arms || 0) > 0);
     const rotationOffset = ((firstEnabledTextGroup?.rotationOffset ?? 0)) + (layer.rotation3D?.y ?? 0);
-    const armCount = firstEnabledTextGroup ? Math.max(1, firstEnabledTextGroup.arms || 0) : 12;
+    const firstCrystal = getLayerCrystals(layer).find(crystal => crystal.enabled);
+    const armCount = firstEnabledTextGroup
+      ? Math.max(1, firstEnabledTextGroup.arms || 0)
+      : firstCrystal ? (firstCrystal.armCount ?? 6) : 12;
     const numPlanes = enabledLayers.length;
     const lengthAdjustmentPerSide = (layer.slotLengthAdjustment ?? 0) * inPlaneScale;
     const widthAdjustmentPerSide = layer.slotWidthOffset ?? 0;
@@ -1086,6 +1092,12 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
                         {renderHubs(layer.hubs, layerColor)}
                         {renderImages(layer.images || [], layerColor)}
                         {renderAbstracts(layer.abstracts, layerColor)}
+                        {getLayerCrystals(layer).filter(crystal => crystal.enabled).map((crystal, crystalIndex) => {
+                          const contours = createCrystalContours(crystal, config.globalStrokeWeight);
+                          return <path key={crystal.id ?? crystalIndex} data-crystal-outline={layer.id}
+                            d={contours.map(contour => `M ${contour.map(([x, y]) => `${x},${y}`).join(' L ')} Z`).join(' ')}
+                            fill={layerColor} fillRule="evenodd" />;
+                        })}
                         {getLayerTextGroups(layer).map((group, index) => (
                           <React.Fragment key={`${layer.id}-text-${group.id || index}`}>
                             {renderTextGroup(group, layerColor)}
@@ -1094,6 +1106,12 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
                       </g>
                     </g>
                     {renderSlotPreview(layer, index, enabledLayers, slotLength, slotWidth)}
+                    {slotStrengthWarnings.filter(warning => warning.layerId === layer.id).map(warning => (
+                      <circle key={warning.layerId} data-slot-strength-highlight={layer.id}
+                        cx={warning.x} cy={warning.y} r={4 / viewTransform.scale}
+                        fill="none" stroke={warning.cutThrough ? '#ef4444' : '#f59e0b'}
+                        strokeWidth={2 / viewTransform.scale} pointerEvents="none" />
+                    ))}
                   </g>
                   {measurementsVisible && screenBounds && (
                     <g transform={`scale(${inPlaneScale})`} aria-label={`${layer.name} dimensions`}>
