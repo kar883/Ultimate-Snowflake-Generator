@@ -59,7 +59,7 @@ const Header: React.FC<HeaderProps> = ({
   onResetShortcuts,
   onSaveAsDefault,
   onRestoreFactoryDefaults,
-  appVersion = '1.2.1',
+  appVersion = '1.2.2',
   language = 'en',
   onLanguageChange,
   showTooltips,

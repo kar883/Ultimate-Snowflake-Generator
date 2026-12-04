@@ -293,6 +293,185 @@ const DESCRIPTIONS: Record<string, string> = {
   "Image Inner Radius": "Distance from the snowflake centre to the left edge of the image."
 };
 
+type ControlPanelTab = 'global' | 'text' | 'Letter Ctrl' | 'hubs' | 'abstract' | 'crystal' | 'planes' | 'images';
+
+const SETTING_SEARCH_GROUPS: Record<ControlPanelTab, readonly string[]> = {
+  global: [
+    'Model Color', 'Extrusion Depth', 'In-Plane Scale', 'Global Boldness', 'Preview Resolution',
+    'Edge Profile', 'Fillet', 'Chamfer', 'Bevel Amount', 'Fillet Detail', 'Cut Slots', 'Slot Mode',
+    'AI Randomizer',
+  ],
+  text: [
+    'Phrase Content', 'Arms / Symmetry', 'Outer Radius', 'Outer Radius Lock',
+    'Inner Radius', 'Letter Spacing', 'Boldness', 'Manual Rotation', 'Mirror Effect',
+    'Mirror Offset', 'Font Search', 'System Fonts', 'Upload Font', 'Font Family',
+    'Underline', 'Underline Thickness', 'Underline Start', 'Underline Length',
+    'Underline Mirror Offset', 'Cap Style', 'Cap Length',
+  ],
+  'Letter Ctrl': ['Character Selector', 'Offset X', 'Offset Y'],
+  hubs: [
+    'Hub Shape', 'Hub Radius', 'Boldness', 'Hub Sides', 'Oscillation',
+    'Oscillation Amplitude', 'Oscillation Frequency', 'Amplitude', 'Frequency',
+    'Hollow', 'Star Ratio', 'Rotation',
+  ],
+  abstract: [
+    'Shape Type', 'Shape Arms', 'Tree Arms', 'Frequency', 'Amplitude', 'Boldness',
+    'Abstract Boldness', 'Outer Radius', 'Abstract Outer Radius', 'Inner Radius',
+    'Mirror', 'Mirror Offset', 'Round Tips', 'Rotation',
+    'Branch Pattern', 'Trunk Length', 'Branches Per Node', 'Recursion Depth',
+    'Min Branch Length', 'Branch Angle', 'Initial Length', 'Branch Length', 'Length Decay', 'Random Seed',
+    'Angle Variation', 'Length Variation', 'Thickness Decay',
+  ],
+  crystal: [
+    'Crystal Arms', 'Crystal Radius', 'Arm Width', 'Branch Width', 'Minimum Branch Width',
+    'Branch Pairs', 'Rounded Tips',
+    'Enable Secondary Offshoots', 'Secondary Offshoots', 'Secondary Thickness',
+    'Secondary Density', 'Secondary Length', 'Secondary Angle', 'Offshoots on Both Sides',
+    'Center Size', 'Growth Zone', 'Imperfection', 'Reinforce Crystal Slots', 'Random Seed', 'Crystal Random Seed',
+    'Sector Depth', 'Edge Notches',
+  ],
+  planes: [
+    'Sync All Planes', 'Highlight Active Plane Only', 'Enable All Slot Bridges',
+    'Active Plane Selector', 'Layer Name', 'Layer Visible',
+    'Automatic Slot Length',
+    'Rot X', 'Rot Y', 'Slot Length Adj', 'Slot Width Offset', 'Manual Slot Width Adjustment',
+    'Cross Main Slot Width Offset', 'Cross Tip-In Slot Width Offset',
+    'Tilt Main Slot Width Offset', 'Tilt Extension Slot Width Offset', 'Enable Slot Bridges',
+    'Manual Slot Bridge Width', 'Slot Bridge Width', 'Cross Main Bridge Width',
+    'Cross Tip-In Bridge Width', 'Tilt Main Bridge Width', 'Tilt Extension Bridge Width',
+    'Protect Mating Clearance', 'Bridge Position', 'Bridge Length', 'Bridge Width',
+    'Bridge Edge Offset', 'Bridge Clearance Margin', 'Cross Tip-In Adj', 'Tilt Extension Adj',
+    'Slot Length', 'Slot Width',
+  ],
+  images: [
+    'Image Visible', 'Image Layout', 'Image Arms', 'Scale', 'Image Inner Radius', 'Y Offset', 'Image Rotation',
+    'Image Mirror', 'Image Mirror Offset',
+    'Flip Image', 'SVG Rotation',
+  ],
+};
+
+const SETTING_SEARCH_ITEMS = (Object.entries(SETTING_SEARCH_GROUPS) as [ControlPanelTab, readonly string[]][])
+  .flatMap(([tab, names]) => names.map(name => ({ name, tab })));
+
+const SETTING_SEARCH_TARGET_ALIASES: Record<string, string> = {
+  'abstract:Abstract Boldness': 'Boldness',
+  'abstract:Abstract Outer Radius': 'Outer Radius',
+  'abstract:Branch Length': 'Initial Length',
+  'crystal:Random Seed': 'Crystal Random Seed',
+};
+
+const SETTING_SEARCH_FALLBACKS: Record<string, string> = {
+  Fillet: 'Edge Profile',
+  Chamfer: 'Edge Profile',
+  'Bevel Amount': 'Edge Profile',
+  'Fillet Detail': 'Edge Profile',
+  'Mirror Offset': 'Mirror Effect',
+  'Underline Thickness': 'Underline',
+  'Underline Start': 'Underline',
+  'Underline Length': 'Underline',
+  'Underline Mirror Offset': 'Underline',
+  'Cap Length': 'Underline',
+  'Secondary Offshoots': 'Enable Secondary Offshoots',
+  'Secondary Thickness': 'Enable Secondary Offshoots',
+  'Secondary Density': 'Enable Secondary Offshoots',
+  'Secondary Length': 'Enable Secondary Offshoots',
+  'Secondary Angle': 'Enable Secondary Offshoots',
+  'Offshoots on Both Sides': 'Enable Secondary Offshoots',
+  'Hub Shape': 'Add Hub',
+  'Hub Radius': 'Add Hub',
+  'Hub Boldness': 'Add Hub',
+  'Hub Sides': 'Add Hub',
+  'Oscillation Enable': 'Add Hub',
+  Oscillation: 'Add Hub',
+  Hollow: 'Add Hub',
+  'Star Ratio': 'Add Hub',
+  Rotation: 'Add Hub',
+  'Oscillation Amplitude': 'Oscillation',
+  'Oscillation Frequency': 'Oscillation',
+  'Shape Type': 'Add Shape',
+  'Shape Arms': 'Add Shape',
+  'abstract:Tree Arms': 'Add Fractal',
+  Frequency: 'Add Shape',
+  Amplitude: 'Add Shape',
+  'Abstract Boldness': 'Add Shape',
+  'Abstract Outer Radius': 'Add Shape',
+  'abstract:Boldness': 'Add Shape',
+  'abstract:Inner Radius': 'Add Shape',
+  'abstract:Outer Radius': 'Add Shape',
+  'abstract:Mirror Offset': 'Add Shape',
+  Mirror: 'Add Shape',
+  'Round Tips': 'Add Shape',
+  'Branch Pattern': 'Add Fractal',
+  'Trunk Length': 'Add Fractal',
+  'Branches Per Node': 'Add Fractal',
+  'Recursion Depth': 'Add Fractal',
+  'Min Branch Length': 'Add Fractal',
+  'Branch Angle': 'Add Fractal',
+  'Initial Length': 'Add Fractal',
+  'Branch Length': 'Add Fractal',
+  'Length Decay': 'Add Fractal',
+  'Random Seed': 'Add Fractal',
+  'Angle Variation': 'Add Fractal',
+  'Length Variation': 'Add Fractal',
+  'Thickness Decay': 'Add Fractal',
+  'Rounded Tips': 'Add Crystal',
+  'Crystal Arms': 'Add Crystal',
+  'Crystal Radius': 'Add Crystal',
+  'Arm Width': 'Add Crystal',
+  'Branch Width': 'Add Crystal',
+  'Minimum Branch Width': 'Add Crystal',
+  'Branch Pairs': 'Add Crystal',
+  'Growth Zone': 'Add Crystal',
+  'Center Size': 'Add Crystal',
+  Imperfection: 'Add Crystal',
+  'Crystal Random Seed': 'Add Crystal',
+  'crystal:Random Seed': 'Add Crystal',
+  'crystal:Sector Depth': 'Add Crystal',
+  'crystal:Edge Notches': 'Add Crystal',
+  'Slot Length': 'Cut Slots',
+  'Slot Width': 'Cut Slots',
+  'Enable All Slot Bridges': 'Cut Slots',
+  'crystal:Reinforce Crystal Slots': 'Add Crystal',
+  'Manual Slot Width Adjustment': 'Cut Slots',
+  'Cross Main Slot Width Offset': 'Cut Slots',
+  'Cross Tip-In Slot Width Offset': 'Cut Slots',
+  'Tilt Main Slot Width Offset': 'Cut Slots',
+  'Tilt Extension Slot Width Offset': 'Cut Slots',
+  'Enable Slot Bridges': 'Cut Slots',
+  'Manual Slot Bridge Width': 'Enable Slot Bridges',
+  'Slot Bridge Width': 'Enable Slot Bridges',
+  'Cross Main Bridge Width': 'Enable Slot Bridges',
+  'Cross Tip-In Bridge Width': 'Enable Slot Bridges',
+  'Tilt Main Bridge Width': 'Enable Slot Bridges',
+  'Tilt Extension Bridge Width': 'Enable Slot Bridges',
+  'Protect Mating Clearance': 'Enable Slot Bridges',
+  'Bridge Position': 'Enable Slot Bridges',
+  'Bridge Length': 'Enable Slot Bridges',
+  'Bridge Width': 'Enable Slot Bridges',
+  'Bridge Edge Offset': 'Enable Slot Bridges',
+  'Bridge Clearance Margin': 'Enable Slot Bridges',
+  'Image Layout': 'Import SVG',
+  'Image Visible': 'Import SVG',
+  'Automatic Slot Length': 'Layer Name',
+  'Image Arms': 'Import SVG',
+  Scale: 'Import SVG',
+  'Image Inner Radius': 'Import SVG',
+  'Y Offset': 'Import SVG',
+  'Image Rotation': 'Import SVG',
+  'Image Mirror': 'Import SVG',
+  'Image Mirror Offset': 'Import SVG',
+  'Flip Image': 'Import SVG',
+  'SVG Rotation': 'Import SVG',
+  'Font Family': 'Font Search',
+  'text:Rotation': 'Phrase Content',
+  'abstract:Rotation': 'Add Shape',
+  'hubs:Boldness': 'Add Hub',
+  'hubs:Amplitude': 'Oscillation',
+  'hubs:Frequency': 'Oscillation',
+  'abstract:Initial Length': 'Add Fractal',
+  'abstract:Random Seed': 'Add Fractal',
+};
+
 // Helper function to get translated description
 const getDescription = (key: string, t?: (key: string) => string): string => {
   if (!t) return DESCRIPTIONS[key] || key;
@@ -1124,6 +1303,7 @@ const CutSlotsMenu: React.FC<{
         </button>
       </InfoTooltip>
       <button
+        data-setting-search-target={t('Slot Mode')}
         onClick={() => setIsOpen(!isOpen)}
         className={`px-2 rounded-r-lg flex items-center justify-center transition-all border-l border-black/10 ${config.slotEnabled ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-slate-700 hover:bg-slate-600 text-slate-100'}`}
       >
@@ -1520,6 +1700,7 @@ interface DeferredTextInputProps {
   value: string;
   onChange: (v: string, committed: boolean) => void;
   placeholder?: string;
+  searchTarget?: string;
   className?: string;
   defaultValue?: string;
   label?: string;
@@ -1527,7 +1708,7 @@ interface DeferredTextInputProps {
   onSaveDefault?: () => void;
 }
 
-const DeferredTextInput: React.FC<DeferredTextInputProps> = ({ value, onChange, placeholder, className, defaultValue, label, t, onSaveDefault }) => {
+const DeferredTextInput: React.FC<DeferredTextInputProps> = ({ value, onChange, placeholder, searchTarget, className, defaultValue, label, t, onSaveDefault }) => {
   const [localValue, setLocalValue] = useState(value);
   const isDirty = useRef(false);
   useEffect(() => { setLocalValue(value); }, [value]);
@@ -1546,7 +1727,7 @@ const DeferredTextInput: React.FC<DeferredTextInputProps> = ({ value, onChange, 
   const showRevert = defaultValue !== undefined && value !== defaultValue;
   const heightClass = className?.includes('h-') ? 'h-full' : 'h-9';
   return (
-    <div className={`space-y-1.5 ${className}`} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+    <div className={`space-y-1.5 ${className}`} data-setting-search-target={searchTarget} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
       {label && (
          <div className="flex justify-between items-center" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <InfoTooltip label={label} description={getDescription(label, t)} />
@@ -1734,8 +1915,8 @@ interface ControlPanelProps {
   startupSlotsEnabled?: boolean;
   startupLayersEnabled?: boolean[];
   onRestoreFactoryDefaults?: () => void;
-  activeTab: 'global' | 'text' | 'Letter Ctrl' | 'hubs' | 'abstract' | 'crystal' | 'planes' | 'images';
-  onTabChange: (tab: 'global' | 'text' | 'Letter Ctrl' | 'hubs' | 'abstract' | 'crystal' | 'planes' | 'images') => void;
+  activeTab: ControlPanelTab;
+  onTabChange: (tab: ControlPanelTab) => void;
 }
 
 const ControlPanel: React.FC<ControlPanelProps> = ({
@@ -1767,6 +1948,8 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
     );
   };
   const tabContentRef = useRef<HTMLDivElement>(null);
+  const controlPanelRef = useRef<HTMLDivElement>(null);
+  const settingsSearchInputRef = useRef<HTMLInputElement>(null);
   const isInitialLoad = useRef(true);
 
   useEffect(() => {
@@ -1781,6 +1964,10 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   const [selectedCrystalIndex, setSelectedCrystalIndex] = useState(0);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [fontSearch, setFontSearch] = useState('');
+  const [settingsSearchOpen, setSettingsSearchOpen] = useState(false);
+  const [settingsSearchQuery, setSettingsSearchQuery] = useState('');
+  const [settingsSearchIndex, setSettingsSearchIndex] = useState(0);
+  const [pendingSettingTarget, setPendingSettingTarget] = useState<{ name: string; tab: ControlPanelTab } | null>(null);
   const [currentStats, setCurrentStats] = useState({ radius: 95, diameter: 190, activeGroupRadius: 95, activeGroupDiameter: 190 });
   const [radiusLocks, setRadiusLocks] = useState<Record<string, { locked: boolean; target: number }>>({ text0: { locked: true, target: 95 }, text1: { locked: false, target: 20 } });
   const [showTooltips, setShowTooltips] = useState(true);
@@ -1881,6 +2068,79 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
       tabContentRef.current.scrollTop = 0;
     }
   }, [activeTab]);
+
+  useEffect(() => {
+    const handleSearchShortcut = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.code === 'Space' && !event.shiftKey && !event.altKey && !event.metaKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSettingsSearchOpen(open => !open);
+        setSettingsSearchQuery('');
+        setSettingsSearchIndex(0);
+      } else if (event.key === 'Escape' && settingsSearchOpen) {
+        event.preventDefault();
+        setSettingsSearchOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleSearchShortcut);
+    return () => window.removeEventListener('keydown', handleSearchShortcut);
+  }, [settingsSearchOpen]);
+
+  useEffect(() => {
+    if (!settingsSearchOpen) return;
+    const frame = window.requestAnimationFrame(() => settingsSearchInputRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [settingsSearchOpen]);
+
+  useEffect(() => {
+    if (!pendingSettingTarget || pendingSettingTarget.tab !== activeTab) return;
+    let attempts = 0;
+    let timeout = 0;
+    const findTarget = (label: string): Element | null => {
+      const targets = controlPanelRef.current?.querySelectorAll('[data-setting-search-target]');
+      if (targets) {
+        for (let index = 0; index < targets.length; index += 1) {
+          const element = targets.item(index);
+          if (
+            element.getAttribute('data-setting-search-target') === label
+            && element.getClientRects().length > 0
+          ) {
+            return element;
+          }
+        }
+      }
+      return null;
+    };
+    const navigateToTarget = () => {
+      const targetName = SETTING_SEARCH_TARGET_ALIASES[`${pendingSettingTarget.tab}:${pendingSettingTarget.name}`]
+        || pendingSettingTarget.name;
+      const target = findTarget(t(targetName));
+      if (!target && attempts < 8) {
+        attempts += 1;
+        timeout = window.setTimeout(navigateToTarget, 50);
+        return;
+      }
+
+      const fallbackName = SETTING_SEARCH_FALLBACKS[`${pendingSettingTarget.tab}:${pendingSettingTarget.name}`]
+        || SETTING_SEARCH_FALLBACKS[pendingSettingTarget.name];
+      const finalTarget = target ?? (fallbackName ? findTarget(t(fallbackName)) : null);
+      if (finalTarget && tabContentRef.current?.contains(finalTarget)) {
+        const content = tabContentRef.current;
+        const targetRect = finalTarget.getBoundingClientRect();
+        const contentRect = content.getBoundingClientRect();
+        content.scrollTo({
+          top: content.scrollTop + targetRect.top - contentRect.top - (content.clientHeight - targetRect.height) / 2,
+          behavior: 'smooth',
+        });
+      } else {
+        finalTarget?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      setPendingSettingTarget(null);
+    };
+    timeout = window.setTimeout(navigateToTarget, 50);
+    return () => window.clearTimeout(timeout);
+  }, [activeTab, pendingSettingTarget, t]);
 
   useEffect(() => {
     if (activeLayer.abstracts && selectedAbstractIndex >= activeLayer.abstracts.length && activeLayer.abstracts.length > 0) {
@@ -2222,6 +2482,42 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
     'planes': t('planes'),
     'images': 'Images'
   };
+  const settingsSearchTabLabels: Record<ControlPanelTab, string> = {
+    global: t('global'),
+    text: t('text'),
+    'Letter Ctrl': t('Letter Ctrl'),
+    hubs: t('hubs'),
+    abstract: t('abstract'),
+    crystal: t('Crystal'),
+    planes: t('planes'),
+    images: 'Images',
+  };
+  const searchTokens = settingsSearchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const filteredSettingItems = SETTING_SEARCH_ITEMS.filter(item => {
+    if (searchTokens.length === 0) return true;
+    const label = t(item.name);
+    const description = getDescription(item.name, t);
+    const searchableText = `${label} ${item.name} ${settingsSearchTabLabels[item.tab]} ${description}`.toLowerCase();
+    return searchTokens.every(token => searchableText.includes(token));
+  }).slice(0, 40);
+  const selectSettingSearchItem = (item: (typeof SETTING_SEARCH_ITEMS)[number]) => {
+    setPendingSettingTarget(item);
+    setSettingsSearchOpen(false);
+    setSettingsSearchQuery('');
+    onTabChange(item.tab);
+  };
+  const handleSettingsSearchInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown' && filteredSettingItems.length > 0) {
+      event.preventDefault();
+      setSettingsSearchIndex(index => Math.min(index + 1, filteredSettingItems.length - 1));
+    } else if (event.key === 'ArrowUp' && filteredSettingItems.length > 0) {
+      event.preventDefault();
+      setSettingsSearchIndex(index => Math.max(index - 1, 0));
+    } else if (event.key === 'Enter' && filteredSettingItems[settingsSearchIndex]) {
+      event.preventDefault();
+      selectSettingSearchItem(filteredSettingItems[settingsSearchIndex]);
+    }
+  };
   const TAB_SHORTCUTS: Partial<Record<string, keyof ShortcutConfig>> = {
     'global': 'switchToGlobalTab',
     'text': 'switchToTextTab',
@@ -2246,7 +2542,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
 
   return (
     <TooltipContext.Provider value={showTooltips}>
-      <div className="flex flex-col h-full" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div ref={controlPanelRef} className="flex flex-col h-full" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
         {/* Tab Headers */}
         <div className="p-2 bg-slate-900/50 border-b border-white/5 shrink-0" style={{ padding: '8px', backgroundColor: 'rgba(15,23,42,0.5)', borderBottom: '1px solid rgba(255,255,255,0.05)', flexShrink: 0 }}>
             <div className="grid grid-cols-4 gap-1" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '4px' }}>
@@ -2377,7 +2673,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                   <div className="space-y-4 pt-4 border-t border-white/5">
                     <div className={settingsHeaderClass}>
                       <div className={settingsHeaderDotClass}></div>
-                      <span className={settingsHeaderLabelClass}>{t('Edge Profile')}</span>
+                      <span className={settingsHeaderLabelClass} data-setting-search-target={t('Edge Profile')}>{t('Edge Profile')}</span>
                         <div className="ml-auto flex items-center">
                           {onSaveAsDefault && !config.bevelEnabled && <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg></button>}
                           <Toggle
@@ -2516,7 +2812,10 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                     </label>
                   </InfoTooltip>
                 </div>
-                <div className="grid grid-cols-2 gap-1 max-h-32 overflow-y-auto custom-scrollbar bg-slate-900 p-1 rounded-lg border border-white/5">
+                <div
+                  className="grid grid-cols-2 gap-1 max-h-32 overflow-y-auto custom-scrollbar bg-slate-900 p-1 rounded-lg border border-white/5"
+                  data-setting-search-target={t('Font Family')}
+                >
                   {filteredFonts.map(font => (<button key={font.name} onClick={() => updateGroupWithLock(safeSelectedTextGroupIndex, { fontFamily: font.family }, false)} className={`text-left px-2 py-1.5 rounded text-lg truncate transition-all ${groupData.fontFamily === font.family ? 'bg-sky-600 text-white' : 'text-slate-400 hover:bg-white/5'}`} style={{ fontFamily: font.family }}>{font.name}</button>))}
                 </div>
               </div>
@@ -2609,7 +2908,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
               <div className="space-y-4 pt-4 border-t border-white/5">
                 <div className={settingsHeaderClass}>
                   <div className={settingsHeaderDotClass}></div>
-                  <span className={settingsHeaderLabelClass}>{t('Mirror Effect')}</span>
+                  <span className={settingsHeaderLabelClass} data-setting-search-target={t('Mirror Effect')}>{t('Mirror Effect')}</span>
                   <div className="ml-auto flex items-center">
                     {onSaveAsDefault && !groupData.mirrorEnabled && <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg></button>}
                     <Toggle
@@ -2629,7 +2928,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                     <div className="space-y-4 pt-4 border-t border-white/5">
                       <div className={settingsHeaderClass}>
                       <div className={settingsHeaderDotClass}></div>
-                      <span className={settingsHeaderLabelClass}>{t('Underline')}</span>
+                      <span className={settingsHeaderLabelClass} data-setting-search-target={t('Underline')}>{t('Underline')}</span>
                           <div className="ml-auto flex items-center">
                             {onSaveAsDefault && <button
                               onClick={() => {
@@ -2682,6 +2981,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
              <div className="space-y-4 animate-in fade-in duration-200">
                 {/* {renderSlider(t('Font Size'), groupData.fontSize, 10, 200, 1, (v, c) => updateGroupWithLock(activeGroup, { fontSize: v }, c), "px", false, 34)} */}
                 <div className="flex space-x-2 overflow-x-auto custom-scrollbar pb-2 h-11"
+                     data-setting-search-target={t('Character Selector')}
                      style={{
                        display: 'flex',
                        gap: '8px',
@@ -2888,7 +3188,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                      <div className="space-y-4 pt-4 border-t border-white/5">
                        <div className={settingsHeaderClass}>
                          <div className={settingsHeaderDotClass}></div>
-                         <span className={settingsHeaderLabelClass}>{t('Oscillation')}</span>
+                         <span className={settingsHeaderLabelClass} data-setting-search-target={t('Oscillation')}>{t('Oscillation')}</span>
                          <div className="ml-auto flex items-center">
                            {onSaveAsDefault && activeLayer.hubs[selectedHubIndex].oscillationEnabled && <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg></button>}
                            <Toggle
@@ -3102,6 +3402,14 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
               <p className="text-xs text-slate-400">
                 {t('Add a crystal without replacing your existing text or patterns. Natural crystals typically have six arms.')}
               </p>
+              <div className="flex items-center justify-between">
+                <InfoTooltip label={t('Reinforce Crystal Slots')} description={t('Add local support beside weak crystal slot cuts. Severed sections may still need manual repair.')} />
+                <Toggle
+                  label={config.crystalSlotReinforcement ? t('ON') : t('OFF')}
+                  checked={config.crystalSlotReinforcement === true}
+                  onChange={(checked) => onUpdate({ crystalSlotReinforcement: checked }, true)}
+                />
+              </div>
               {renderSlotStrengthWarnings()}
               {(() => {
                 const crystals = getLayerCrystals(activeLayer);
@@ -3318,6 +3626,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                       </div>
                       <button
                         type="button"
+                        data-setting-search-target={t('Image Visible')}
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
@@ -3485,14 +3794,6 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                             onChange={(checked) => onUpdate({ slotBridgesEnabled: checked })}
                           />
                         </div>
-                        <div className="flex justify-between items-center">
-                          <InfoTooltip label={t('Reinforce Crystal Slots')} description={t('Add local support beside weak crystal slot cuts. Severed sections may still need manual repair.')} />
-                          <Toggle
-                            label={config.crystalSlotReinforcement ? t('ON') : t('OFF')}
-                            checked={config.crystalSlotReinforcement === true}
-                            onChange={(checked) => onUpdate({ crystalSlotReinforcement: checked }, true)}
-                          />
-                        </div>
                         </>
                       )}
                 </div>
@@ -3512,6 +3813,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                             <DeferredTextInput
                               value={layer.name}
                               onChange={(v) => handleLayerUpdate(idx, { name: v })}
+                              searchTarget={t('Layer Name')}
                               className="w-28 h-7 text-[10px]"
                               placeholder={t('Layer Name')}
                               t={t}
@@ -3532,7 +3834,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                                   {layer.enabled ? t('ON') : t('OFF')}
                                 </span>
                                 <div className="shrink-0 flex items-center">
-                                  <label className="cursor-pointer" title={layer.enabled ? t('Visible') : t('Hidden')}>
+                                  <label className="cursor-pointer" title={layer.enabled ? t('Visible') : t('Hidden')} data-setting-search-target={t('Layer Visible')}>
                                     <div className={`w-7 h-4 rounded-full border transition-colors relative ${layer.enabled ? 'bg-emerald-600/20 border-emerald-500/50' : 'bg-slate-800 border-white/10'}`}>
                                       <div className={`absolute top-0.5 left-0.5 w-2 h-2 rounded-full transition-all ${layer.enabled ? `bg-emerald-400 translate-x-3` : 'bg-slate-500 translate-x-0'}`} />
                                     </div>
@@ -3818,7 +4120,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                             onChange={(event) => onUpdate({ automaticSlotLength: event.target.checked }, true)}
                             className="accent-sky-500"
                           />
-                          <span>Automatic slot length from model size</span>
+                          <span data-setting-search-target={t('Automatic Slot Length')}>Automatic slot length from model size</span>
                         </label>
                         {renderSlider(
                           t('Slot Length'),
@@ -3843,6 +4145,77 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
           )}
 
         </div>
+
+        {settingsSearchOpen && createPortal(
+          <div
+            className="fixed inset-0 z-[10000] bg-black/30"
+            onMouseDown={() => setSettingsSearchOpen(false)}
+            data-settings-search-overlay
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Search settings"
+              className="absolute left-1/2 top-[14vh] overflow-hidden rounded-xl border border-sky-400/30 bg-slate-950 shadow-2xl"
+              style={{ width: 'min(480px, calc(100vw - 32px))', transform: 'translateX(-50%)' }}
+              onMouseDown={event => event.stopPropagation()}
+            >
+              <div className="flex items-center gap-3 border-b border-white/10 px-4 py-3">
+                <svg className="h-4 w-4 shrink-0 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <circle cx="11" cy="11" r="7" strokeWidth="2" />
+                  <path d="m16 16 4 4" strokeWidth="2" strokeLinecap="round" />
+                </svg>
+                <input
+                  ref={settingsSearchInputRef}
+                  type="search"
+                  role="combobox"
+                  aria-label="Search settings"
+                  aria-controls="settings-search-results"
+                  aria-expanded="true"
+                  aria-autocomplete="list"
+                  aria-activedescendant={filteredSettingItems[settingsSearchIndex] ? `settings-search-option-${settingsSearchIndex}` : undefined}
+                  value={settingsSearchQuery}
+                  onChange={event => {
+                    setSettingsSearchQuery(event.target.value);
+                    setSettingsSearchIndex(0);
+                  }}
+                  onKeyDown={handleSettingsSearchInputKeyDown}
+                  placeholder="Search settings..."
+                  className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-slate-500"
+                />
+                <kbd className="rounded border border-white/10 px-1.5 py-0.5 text-[10px] text-slate-500">ESC</kbd>
+              </div>
+              <div id="settings-search-results" role="listbox" className="max-h-[420px] overflow-y-auto p-2" style={{ maxHeight: 'min(60vh, 420px)' }}>
+                {filteredSettingItems.length > 0 ? filteredSettingItems.map((item, index) => (
+                  <button
+                    key={`${item.tab}:${item.name}`}
+                    id={`settings-search-option-${index}`}
+                    type="button"
+                    role="option"
+                    aria-selected={settingsSearchIndex === index}
+                    onMouseEnter={() => setSettingsSearchIndex(index)}
+                    onClick={() => selectSettingSearchItem(item)}
+                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors ${
+                      settingsSearchIndex === index ? 'bg-sky-500/20 text-white' : 'text-slate-300 hover:bg-white/5'
+                    }`}
+                  >
+                    <span className="truncate text-xs font-semibold">{t(item.name)}</span>
+                    <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide text-slate-500">
+                      {settingsSearchTabLabels[item.tab]}
+                    </span>
+                  </button>
+                )) : (
+                  <p className="px-3 py-6 text-center text-xs text-slate-500">No matching settings</p>
+                )}
+              </div>
+              <div className="flex items-center justify-between border-t border-white/10 px-3 py-2 text-[9px] text-slate-500">
+                <span>Search settings across the control panel</span>
+                <span><kbd className="rounded border border-white/10 px-1">↑</kbd> <kbd className="rounded border border-white/10 px-1">↓</kbd> to navigate · Enter to select</span>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
         {/* Footer actions */}
         <div className="p-2 bg-slate-900/80 border-t border-white/10 shrink-0">

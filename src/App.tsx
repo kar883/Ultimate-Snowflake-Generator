@@ -62,7 +62,7 @@ import { clearSlotCache } from './slotGeometryCache';
 import { improvedSlotCutCache } from './improvedSlotCache';
 
 const MAX_HISTORY = 50;
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 const hubFilletInfoCache = new Map<string, { applied: number; by: 'depth' | 'wall' | null }>();
 const APP_DEBUG = false;
 // Bump when mesh generation logic changes (slot geometry, CSG sequencing, etc.)

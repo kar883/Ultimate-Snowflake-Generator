@@ -3,13 +3,13 @@
 [![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC%20BY--NC%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
 
 ## Download
-- Web app (v1.2.1): [Open in your browser](https://kar883.github.io/Ultimate-Snowflake-Generator/)
-- Windows installer: [Snowflake-Generator-Windows-Installer-1.2.1.exe](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.1/Snowflake-Generator-Windows-Installer-1.2.1.exe)
-- Windows portable: [Snowflake-Generator-Windows-Portable-1.2.1.zip](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.1/Snowflake-Generator-Windows-Portable-1.2.1.zip)
-- macOS installer: [Snowflake-Generator-macOS-Installer-1.2.1.dmg](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.1/Snowflake-Generator-macOS-Installer-1.2.1.dmg)
-- macOS portable: [Snowflake-Generator-macOS-Portable-1.2.1.zip](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.1/Snowflake-Generator-macOS-Portable-1.2.1.zip)
-- Linux portable: [Snowflake-Generator-Linux-Portable-1.2.1.AppImage](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.1/Snowflake-Generator-Linux-Portable-1.2.1.AppImage)
-- Linux installer: [Snowflake-Generator-Linux-Installer-1.2.1.deb](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.1/Snowflake-Generator-Linux-Installer-1.2.1.deb)
+- Web app (v1.2.2): [Open in your browser](https://kar883.github.io/Ultimate-Snowflake-Generator/)
+- Windows installer: [Snowflake-Generator-Windows-Installer-1.2.2.exe](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.2/Snowflake-Generator-Windows-Installer-1.2.2.exe)
+- Windows portable: [Snowflake-Generator-Windows-Portable-1.2.2.zip](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.2/Snowflake-Generator-Windows-Portable-1.2.2.zip)
+- macOS installer: [Snowflake-Generator-macOS-Installer-1.2.2.dmg](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.2/Snowflake-Generator-macOS-Installer-1.2.2.dmg)
+- macOS portable: [Snowflake-Generator-macOS-Portable-1.2.2.zip](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.2/Snowflake-Generator-macOS-Portable-1.2.2.zip)
+- Linux portable: [Snowflake-Generator-Linux-Portable-1.2.2.AppImage](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.2/Snowflake-Generator-Linux-Portable-1.2.2.AppImage)
+- Linux installer: [Snowflake-Generator-Linux-Installer-1.2.2.deb](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.2/Snowflake-Generator-Linux-Installer-1.2.2.deb)
 - All release assets: [GitHub Releases](https://github.com/kar883/Ultimate-Snowflake-Generator/releases)
 
 ## Finished product examples

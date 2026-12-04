@@ -33,6 +33,41 @@ test('secondary offshoot toggles stay in place without scrolling the whole app',
   await expect(page.getByRole('slider', { name: 'Secondary Length' })).toBeVisible();
 });
 
+test('Ctrl+Space searches settings and jumps to the matching control', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  await page.locator('[data-tutorial="tab-crystal"]').click();
+  await page.getByRole('button', { name: 'Add Crystal' }).click();
+  await page.locator('[data-tutorial="tab-global"]').click();
+
+  await page.keyboard.press('Control+Space');
+  const dialog = page.getByRole('dialog', { name: 'Search settings' });
+  await expect(dialog).toBeVisible();
+  const search = dialog.getByRole('combobox', { name: 'Search settings' });
+  await search.fill('Growth Zone');
+  await search.press('Enter');
+
+  await expect(page.locator('[data-tutorial="tab-crystal"]')).toHaveClass(/bg-sky-600/);
+  await expect(page.locator('[data-setting-search-target="Growth Zone"]')).toBeInViewport();
+
+  await page.keyboard.press('Control+Space');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+
+  await page.keyboard.press('Control+Space');
+  await search.fill('Reinforce Crystal Slots');
+  await search.press('Enter');
+  await expect(page.locator('[data-tutorial="tab-crystal"]')).toHaveClass(/bg-sky-600/);
+  await expect(page.locator('[data-setting-search-target="Reinforce Crystal Slots"]')).toBeInViewport();
+
+  await page.keyboard.press('Control+Space');
+  await search.fill('Font Family');
+  await search.press('Enter');
+  await expect(page.locator('[data-tutorial="tab-text"]')).toHaveClass(/bg-sky-600/);
+  await expect(page.locator('[data-setting-search-target="Font Family"]')).toBeInViewport();
+});
+
 test('hanging rings render above all enabled plane geometry', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
   await page.goto('/');

@@ -87,6 +87,7 @@ export const InfoTooltip: React.FC<InfoTooltipProps> = ({ label, description, sh
       <div 
         ref={triggerRef}
         className={`group relative flex items-center justify-center ${className}`}
+        data-setting-search-target={label}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={() => setIsVisible(false)}
         style={{

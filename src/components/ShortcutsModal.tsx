@@ -671,6 +671,10 @@ const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
                     </div>
                   ))}
                 </div>
+                <div className="mt-1.5 flex items-center justify-between rounded-lg border border-white/5 bg-slate-800/50 p-2">
+                  <span className="text-[11px] font-semibold text-slate-300">{t('Search Settings')}</span>
+                  <kbd className="min-w-[90px] rounded border border-white/10 bg-slate-900 px-2 py-1 text-center text-[10px] font-mono font-bold text-sky-400">Ctrl+Space</kbd>
+                </div>
               </div>
 
               <div className="flex gap-2 pt-1">
