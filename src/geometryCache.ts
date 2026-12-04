@@ -35,9 +35,12 @@ export function hashConfig(config: any): string {
     bevelSegments: config.bevelSegments,
     slotEnabled: config.slotEnabled,
     slotBridgesEnabled: config.slotBridgesEnabled !== false,
+    crystalSlotReinforcement: config.crystalSlotReinforcement === true,
     manifoldExact: config.manifoldExact ?? false,
     slotLength: config.slotLength,
+    automaticSlotLength: config.automaticSlotLength !== false,
     slotWidth: config.slotWidth,
+    slotMode: config.slotMode,
     quality: config.quality,
     syncAllLayers: config.syncAllLayers,
     globalStrokeWeight: config.globalStrokeWeight

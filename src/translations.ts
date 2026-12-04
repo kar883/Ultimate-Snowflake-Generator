@@ -13,6 +13,9 @@ export interface Translations {
   'Crystal Variation': string;
   'Add a crystal without replacing your existing text or patterns. Natural crystals typically have six arms.': string;
   'Add Crystal': string;
+  'Reinforce Crystal Slots': string;
+  'Generating midplane...': string;
+  'Add local support beside weak crystal slot cuts. Severed sections may still need manual repair.': string;
   'Waiting for current slot strength analysis.': string;
   'Slot strength analysis failed. Inspect the model in your slicer.': string;
   'Slot cuts completely across a sampled section. Check for detached pieces.': string;
@@ -377,6 +380,9 @@ export const translations: Record<string, Translations> = {
     'Crystal Variation': 'Crystal Variation',
     'Add a crystal without replacing your existing text or patterns. Natural crystals typically have six arms.': 'Add a crystal without replacing your existing text or patterns. Natural crystals typically have six arms.',
     'Add Crystal': 'Add Crystal',
+    'Reinforce Crystal Slots': 'Reinforce Crystal Slots',
+    'Generating midplane...': 'Generating midplane...',
+    'Add local support beside weak crystal slot cuts. Severed sections may still need manual repair.': 'Add local support beside weak crystal slot cuts. Severed sections may still need manual repair.',
     'Crystal Enabled': 'Crystal Enabled',
     'Remove Crystal': 'Remove Crystal',
     'Crystal Preset': 'Crystal Preset',
@@ -741,6 +747,9 @@ export const translations: Record<string, Translations> = {
     'Crystal Variation': 'Variación del cristal',
     'Add a crystal without replacing your existing text or patterns. Natural crystals typically have six arms.': 'Añade un cristal sin reemplazar el texto ni los patrones existentes. Los cristales naturales suelen tener seis brazos.',
     'Add Crystal': 'Añadir cristal',
+    'Reinforce Crystal Slots': 'Reforzar ranuras del cristal',
+    'Generating midplane...': 'Generando sección central...',
+    'Add local support beside weak crystal slot cuts. Severed sections may still need manual repair.': 'Añade soporte local junto a las ranuras débiles del cristal. Las secciones cortadas pueden requerir reparación manual.',
     'Crystal Enabled': 'Cristal activado',
     'Remove Crystal': 'Eliminar cristal',
     'Crystal Preset': 'Modelo de cristal',
@@ -1105,6 +1114,9 @@ export const translations: Record<string, Translations> = {
     'Crystal Variation': 'Variation du cristal',
     'Add a crystal without replacing your existing text or patterns. Natural crystals typically have six arms.': 'Ajoutez un cristal sans remplacer le texte ou les motifs existants. Les cristaux naturels ont généralement six bras.',
     'Add Crystal': 'Ajouter un cristal',
+    'Reinforce Crystal Slots': 'Renforcer les fentes des cristaux',
+    'Generating midplane...': 'Génération de la section centrale...',
+    'Add local support beside weak crystal slot cuts. Severed sections may still need manual repair.': 'Ajoute un renfort local près des fentes fragiles. Les sections séparées peuvent nécessiter une réparation manuelle.',
     'Crystal Enabled': 'Cristal activé',
     'Remove Crystal': 'Supprimer le cristal',
     'Crystal Preset': 'Modèle de cristal',
@@ -1469,6 +1481,9 @@ export const translations: Record<string, Translations> = {
     'Crystal Variation': 'Kristallvariation',
     'Add a crystal without replacing your existing text or patterns. Natural crystals typically have six arms.': 'Füge einen Kristall hinzu, ohne vorhandene Texte oder Muster zu ersetzen. Natürliche Kristalle haben meist sechs Arme.',
     'Add Crystal': 'Kristall hinzufügen',
+    'Reinforce Crystal Slots': 'Kristallschlitze verstärken',
+    'Generating midplane...': 'Mittelebene wird erstellt...',
+    'Add local support beside weak crystal slot cuts. Severed sections may still need manual repair.': 'Ergänzt lokale Verstärkungen an schwachen Kristallschlitzen. Getrennte Bereiche müssen eventuell manuell repariert werden.',
     'Crystal Enabled': 'Kristall aktiviert',
     'Remove Crystal': 'Kristall entfernen',
     'Crystal Preset': 'Kristallvorlage',
@@ -1833,6 +1848,9 @@ export const translations: Record<string, Translations> = {
     'Crystal Variation': '晶体变化',
     'Add a crystal without replacing your existing text or patterns. Natural crystals typically have six arms.': '添加晶体，不会替换现有文字或图案。天然晶体通常有六个晶臂。',
     'Add Crystal': '添加晶体',
+    'Reinforce Crystal Slots': '加固晶体插槽',
+    'Generating midplane...': '正在生成中间截面...',
+    'Add local support beside weak crystal slot cuts. Severed sections may still need manual repair.': '在晶体插槽的薄弱处添加局部支撑。断开的部分可能仍需手动修复。',
     'Crystal Enabled': '启用晶体',
     'Remove Crystal': '移除晶体',
     'Crystal Preset': '晶体预设',
@@ -2197,6 +2215,9 @@ export const translations: Record<string, Translations> = {
     'Crystal Variation': '結晶の変化',
     'Add a crystal without replacing your existing text or patterns. Natural crystals typically have six arms.': '既存の文字や模様を置き換えずに結晶を追加します。自然の結晶は通常6本の腕を持ちます。',
     'Add Crystal': '結晶を追加',
+    'Reinforce Crystal Slots': '結晶スロットを補強',
+    'Generating midplane...': '中央断面を生成中...',
+    'Add local support beside weak crystal slot cuts. Severed sections may still need manual repair.': '結晶スロットの弱い部分に局所的な補強を追加します。切断された部分は手動修復が必要な場合があります。',
     'Crystal Enabled': '結晶を有効化',
     'Remove Crystal': '結晶を削除',
     'Crystal Preset': '結晶プリセット',

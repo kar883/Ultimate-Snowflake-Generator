@@ -126,6 +126,7 @@ export const createDefaultGlobalConfig = (): Omit<SnowflakeConfig, 'projectName'
   bevelSegments: 5,
   slotEnabled: false,
   slotBridgesEnabled: true,
+  crystalSlotReinforcement: false,
   slotLength: 95,
   automaticSlotLength: true,
   slotWidth: 4.0,

@@ -3,13 +3,13 @@
 [![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC%20BY--NC%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
 
 ## Download
-- Web app: [Open in your browser](https://kar883.github.io/Ultimate-Snowflake-Generator/)
-- Windows installer: [Snowflake-Generator-Windows-Installer-1.2.0.exe](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.0/Snowflake-Generator-Windows-Installer-1.2.0.exe)
-- Windows portable: [Snowflake-Generator-Windows-Portable-1.2.0.zip](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.0/Snowflake-Generator-Windows-Portable-1.2.0.zip)
-- macOS installer: [Snowflake-Generator-macOS-Installer-1.2.0.dmg](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.0/Snowflake-Generator-macOS-Installer-1.2.0.dmg)
-- macOS portable: [Snowflake-Generator-macOS-Portable-1.2.0.zip](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.0/Snowflake-Generator-macOS-Portable-1.2.0.zip)
-- Linux portable: [Snowflake-Generator-Linux-Portable-1.2.0.AppImage](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.0/Snowflake-Generator-Linux-Portable-1.2.0.AppImage)
-- Linux installer: [Snowflake-Generator-Linux-Installer-1.2.0.deb](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.0/Snowflake-Generator-Linux-Installer-1.2.0.deb)
+- Web app (v1.2.1): [Open in your browser](https://kar883.github.io/Ultimate-Snowflake-Generator/)
+- Windows installer: [Snowflake-Generator-Windows-Installer-1.2.1.exe](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.1/Snowflake-Generator-Windows-Installer-1.2.1.exe)
+- Windows portable: [Snowflake-Generator-Windows-Portable-1.2.1.zip](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.1/Snowflake-Generator-Windows-Portable-1.2.1.zip)
+- macOS installer: [Snowflake-Generator-macOS-Installer-1.2.1.dmg](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.1/Snowflake-Generator-macOS-Installer-1.2.1.dmg)
+- macOS portable: [Snowflake-Generator-macOS-Portable-1.2.1.zip](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.1/Snowflake-Generator-macOS-Portable-1.2.1.zip)
+- Linux portable: [Snowflake-Generator-Linux-Portable-1.2.1.AppImage](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.1/Snowflake-Generator-Linux-Portable-1.2.1.AppImage)
+- Linux installer: [Snowflake-Generator-Linux-Installer-1.2.1.deb](https://github.com/kar883/Ultimate-Snowflake-Generator/releases/download/v1.2.1/Snowflake-Generator-Linux-Installer-1.2.1.deb)
 - All release assets: [GitHub Releases](https://github.com/kar883/Ultimate-Snowflake-Generator/releases)
 
 ## Finished product examples
@@ -102,6 +102,7 @@ Removal affects only the current generated 3D model, not the 2D design or saved 
 - Do most of your modeling in the 2D view to keep things fast and turn off "auto regenerate 3D" for faster editing. With auto regeneration off, use the 3D viewer's force-refresh button to rebuild from the latest settings, including slot and plane changes. Exports use the latest settings even if the 3D preview has not been refreshed. Turn auto regeneration back on for real-time updates.
 - Use **ID Bodies** in the 3D preview to inspect disconnected bodies before exporting for 3D printing. Click an orange body to remove it, or remove all highlighted bodies on visible planes; the body with the largest surface area on each plane is retained. Removals apply to 3D exports for the current generated design, not the 2D design or saved project, and are reset when the model is regenerated. Export stops if a removed body cannot be uniquely matched at the chosen resolution. A connectivity warning does not necessarily mean slots caused the separation.
 - Fillets and chamfers on existing model edges are retained when slots are cut. Newly cut slot edges remain sharp, with square ends to preserve mating clearance.
+- Somestimes fillet or chamfers cause problems with the mesh generation. If you are experiencing issues with the mesh try turning off the fillet/chamfer.
 - Crystal minimum branch width is measured in design-space millimeters before in-plane scaling. Global boldness widens branches, while scaling down, bevels, fillets, or slots can leave thinner or disconnected features. Inspect the exported model in your slicer before printing. Larger widths may reduce the number or length of branches.
 - Crystal arm width can be set from 0.6 to 15 mm before scaling. The growth zone changes branch lengths: Inner emphasizes branches near the center, Outer shortens those near the center to emphasize the tips, and Even keeps the existing balanced growth. Existing crystals using Inner or Outer may therefore look different when reopened.
 - When slots and crystals are enabled, the Crystal and Planes controls warn about sampled thin material or a fully cut cross-section, and mark the location in the 2D preview. The check compares the generated plane before and after slot cutting, including other geometry and the edge profile. It samples along each slot and at three heights, so it may miss weak spots and does not prove that a plane is connected or strong enough to print. The 2 mm warning threshold is a conservative starting point for a 0.4 mm FDM nozzle; inspect the slicer and use **ID Bodies** to check connectivity. If automatic 3D regeneration is off, refresh the 3D preview to update the warning.
@@ -109,8 +110,6 @@ Removal affects only the current generated 3D model, not the 2D design or saved 
 - Secondary offshoots add smaller branches to primary branches. Adjust their number, thickness, spacing density, length (0–300%), and angle (−60° to 60°). Thickness follows branch width until adjusted and respects minimum width and global boldness. When both sides are enabled, pairs mirror across the parent branch, angle is measured from perpendicular, and overlapping offshoots merge with other branches; on one side, angle is measured from the crystal arm and length is limited by space. Space can reduce the number of offshoots. Set the number or length to zero to remove them.
 - Crystal center size is 1–45% of the radius; the center may grow to accommodate thick arms.
 - Changing the crystal Random Seed replaces its dimensional and branching settings, including minimum branch width, with a reproducible combination. The secondary-offshoot enable state is retained. The same seed reproduces settings for the same crystal type, which you can then edit. Imperfection (0–50%) controls variation between arms; set it to 0% for identical arms.
-- Older single-crystal projects, including those using the removed Plate preset, still load. To replace a legacy plate, remove it and add a new crystal.
-- Crystal projects saved with an earlier version of the Crystal feature may look different when reopened with nonzero imperfections because seed variation has been corrected.
 - SVG and DXF are flat outlines; angled three-plane slots and bevels cannot be fully represented by a 2D outline. Inspect the 3D export for the actual mating surfaces.
 - If 3D generation fails, the last successful preview may be out of date. Dismiss the error to keep editing, or use its retry button to rebuild from the current settings. Check the preview and export before printing.
 
@@ -120,12 +119,8 @@ Removal affects only the current generated 3D model, not the 2D design or saved 
 - In asynchronous mode, the active plane is visually emphasized in 2D and 3D previews so you can quickly see which plane you are editing.
 
 ## Share Your Designs
-Share a project JSON file or a picture of your design by using GitHub's web upload page for the Examples folder:
+Email a project JSON file or a picture of your design to [44126918+kar883@users.noreply.github.com](mailto:44126918+kar883@users.noreply.github.com). I may add your design as an example in a future update.
 
-[Upload a design to Examples](https://github.com/kar883/Ultimate-Snowflake-Generator/upload/main/Examples)
-
-Choose **Add file → Upload files**, select your file, and follow GitHub's prompts to commit it or create a pull request. If you do not have write access, GitHub will guide you through proposing the file from a fork. Please do not include API keys or other private information.
-   
 ## License
 
 This project is licensed under

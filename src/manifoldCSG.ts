@@ -469,6 +469,34 @@ export async function manifoldProfileCutAndExtrude(
   }
 }
 
+export async function manifoldSliceGeometry(
+  geometry: THREE.BufferGeometry,
+  height: number,
+): Promise<Array<Array<[number, number]>>> {
+  const { Manifold, Mesh } = await initManifold();
+  const clean = prepare(geometry, { weld: true, tolerance: 1e-5 });
+  const mesh = new Mesh({
+    numProp: 3,
+    vertProperties: clean.attributes.position.array as Float32Array,
+    triVerts: clean.index!.array as Uint32Array,
+  });
+  let solid: any = null;
+  let section: any = null;
+  try {
+    mesh.merge();
+    solid = createManifoldFromMesh(Manifold, mesh);
+    section = solid.slice(height);
+    return section.toPolygons()
+      .map((polygon: Array<[number, number]>) => dedupeLoop(polygon))
+      .filter((polygon: Array<[number, number]>) => polygon.length >= 3);
+  } finally {
+    section?.delete?.();
+    solid?.delete?.();
+    mesh.delete?.();
+    clean.dispose();
+  }
+}
+
 export async function manifoldUnionAndExtrudeShapeInstances(
   instances: ShapeInstance2D[],
   extrusionDepth: number,
@@ -635,11 +663,19 @@ export async function manifoldFilletPrism(
   try {
     const depthCap = Math.max(0, height / 2 - 1e-3);
     const requested = Math.max(0, Math.min(bevel, depthCap));
-    const baseParts = Math.max(1, base.decompose().length);
+    const componentCount = (section: any): number => {
+      const components = section.decompose();
+      try {
+        return components.length;
+      } finally {
+        components.forEach((component: any) => component.delete?.());
+      }
+    };
+    const baseParts = Math.max(1, componentCount(base));
 
     const keepsTop = (d: number) => {
       const inset = base.offset(-d, 'Round', 2, 16);
-      const parts = inset.isEmpty() ? 0 : inset.decompose().length;
+      const parts = inset.isEmpty() ? 0 : componentCount(inset);
       inset.delete?.();
       return parts > 0 && parts <= baseParts;
     };

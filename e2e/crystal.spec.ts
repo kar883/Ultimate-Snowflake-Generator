@@ -33,6 +33,42 @@ test('secondary offshoot toggles stay in place without scrolling the whole app',
   await expect(page.getByRole('slider', { name: 'Secondary Length' })).toBeVisible();
 });
 
+test('hanging rings render above all enabled plane geometry', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  await page.locator('[data-tutorial="tab-global"]').waitFor({ state: 'visible', timeout: 120_000 });
+  const config = await page.evaluate(async () => {
+    const defaultsPath = '/src/defaults.ts';
+    const { createDefaultConfig } = await import(defaultsPath);
+    const value = createDefaultConfig();
+    value.projectName = 'hanging-ring-z-order';
+    value.layers.forEach(layer => {
+      layer.enabled = true;
+      layer.hangingRing = { enabled: true, x: 0, y: 0, innerDiameter: 9, outerDiameter: 12 };
+    });
+    return value;
+  });
+  await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+    name: 'hanging-ring.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(config)),
+  });
+  await expect(page.getByRole('textbox', { name: 'PROJECT NAME' })).toHaveValue('hanging-ring-z-order');
+  const rings = page.locator('[aria-label$="hanging ring"]');
+  await expect(rings).toHaveCount(3);
+  await expect(rings.first()).toBeVisible();
+  await expect(rings.first()).toHaveAttribute('stroke', '#ef4444');
+
+  const overlaysGeometry = await page.evaluate(() => {
+    const overlays = [...document.querySelectorAll('[data-hanging-ring-overlay]')];
+    const geometries = [...document.querySelectorAll('[data-plane-geometry]')];
+    return overlays.length === geometries.length && overlays.length > 0
+      && overlays.every(overlay => geometries.every(geometry =>
+        !!(geometry.compareDocumentPosition(overlay) & Node.DOCUMENT_POSITION_FOLLOWING)));
+  });
+  expect(overlaysGeometry).toBe(true);
+});
+
 test('crystal outlines are deterministic, six-sided, and do not self-intersect', async ({ page }) => {
   await page.goto('/');
   const result = await page.evaluate(async () => {
@@ -554,6 +590,99 @@ test('slot strength warnings appear in the crystal and plane controls and mark t
   await expect(page.locator('[data-slot-strength-highlight]').first()).toBeAttached();
   await page.locator('[data-tutorial="tab-planes"]').click();
   await expect(page.locator('[data-slot-strength-warning]')).toBeVisible();
+});
+
+for (const slotMode of ['2-plane', '3-plane'] as const) test(`reinforced ${slotMode} crystal preview and exports match the midplane`, async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  const config = await page.evaluate(async (mode) => {
+    const defaultsPath = '/src/defaults.ts';
+    const crystalPath = '/src/utils/crystalGeometry.ts';
+    const { createDefaultConfig } = await import(defaultsPath);
+    const { createCrystalPreset } = await import(crystalPath);
+    const value = createDefaultConfig();
+    Object.assign(value, {
+      projectName: 'plain-crystal', slotEnabled: true, slotMode: mode,
+      crystalSlotReinforcement: false, slotBridgesEnabled: false, bevelEnabled: mode === '3-plane',
+      bevelAmount: 0.2, bevelSegments: 3,
+      extrusionDepth: 2, slotWidth: 0.2, syncAllLayers: false, freeFloatingCheck: false, inPlaneScale: 1,
+    });
+    for (const layer of value.layers.slice(0, mode === '2-plane' ? 2 : 3)) {
+      layer.enabled = true;
+      layer.primary.enabled = false;
+      layer.secondary.enabled = false;
+      layer.textGroups?.forEach((group: { enabled: boolean }) => { group.enabled = false; });
+      layer.hubs.forEach((hub: { enabled: boolean }) => { hub.enabled = false; });
+      layer.abstracts.forEach((item: { enabled: boolean }) => { item.enabled = false; });
+      layer.crystals = [{ ...createCrystalPreset('stellar'), armWidth: 3, variation: 0 }];
+    }
+    return value;
+  }, slotMode);
+  const load = async () => {
+    await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+      name: 'crystal.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)),
+    });
+    await expect(page.getByRole('textbox', { name: 'PROJECT NAME' })).toHaveValue(config.projectName);
+  };
+  const exportBase = async (format: 'SVG' | 'DXF' | 'STL') => {
+    await page.locator('[data-tutorial-toggle="export"]').click();
+    const menu = page.locator('[data-tutorial="export-menu"]');
+    await menu.getByRole('button', { name: format, exact: true }).click();
+    for (const name of ['Cross Plane', 'Tilt Plane']) {
+      const plane = menu.getByRole('button', { name: new RegExp(name, 'i') });
+      if (await plane.count() && /Selected$/i.test(await plane.innerText())) await plane.click();
+    }
+    const base = menu.getByRole('button', { name: /Base Plane/i });
+    if (!/Selected$/i.test(await base.innerText())) await base.click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 120_000 }),
+      menu.getByRole('button', { name: /^Export Selected/i }).click(),
+    ]);
+    return fs.readFileSync((await download.path())!);
+  };
+  const parseStl = (bytes: Buffer) => new STLLoader().parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  await load();
+  const plain = parseStl(await exportBase('STL'));
+  config.projectName = 'reinforced-crystal';
+  config.crystalSlotReinforcement = true;
+  await load();
+  await expect(page.locator('[data-crystal-midplane]').first()).toBeAttached({ timeout: 120_000 });
+  const previewPath = (await page.locator('[data-crystal-midplane]').first().getAttribute('d'))!;
+  const svg = (await exportBase('SVG')).toString('utf8');
+  const dxf = (await exportBase('DXF')).toString('utf8');
+  const reinforced = parseStl(await exportBase('STL'));
+  const parseContours = (path: string) => path.split('Z').filter(Boolean).map(part =>
+    [...part.matchAll(/[ML]\s*(-?[\d.]+),(-?[\d.]+)/g)].map(match => [Number(match[1]), Number(match[2])])
+  );
+  const preview = parseContours(previewPath);
+  const svgContours = parseContours(svg.match(/<path d="([^"]+)"/)![1]);
+  const dxfLines = [...dxf.matchAll(/0\r?\nLINE\r?\n8\r?\n0\r?\n10\r?\n([-\d.]+)\r?\n20\r?\n([-\d.]+)\r?\n30\r?\n0\.0\r?\n11\r?\n([-\d.]+)\r?\n21\r?\n([-\d.]+)/g)];
+  expect(dxfLines).toHaveLength(svgContours.reduce((sum, contour) => sum + contour.length, 0));
+  const inside = (contours: number[][][], x: number, y: number) => contours.reduce((filled, polygon) => {
+    let hit = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const [xi, yi] = polygon[i], [xj, yj] = polygon[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) hit = !hit;
+    }
+    return filled !== hit;
+  }, false);
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const plainMesh = new THREE.Mesh(plain, material);
+  const reinforcedMesh = new THREE.Mesh(reinforced, material);
+  const inMidplane = (mesh: THREE.Mesh, x: number, y: number) =>
+    new THREE.Raycaster(new THREE.Vector3(x, y, 0), new THREE.Vector3(0, 0, 1)).intersectObject(mesh).length % 2 === 1;
+  let added = 0;
+  for (let x = -52.73; x < 53; x += 2.71) for (let y = -52.41; y < 53; y += 2.63) {
+    const expected = inside(svgContours, x, y);
+    expect(inside(preview, x, y), `preview at ${x}, ${y}`).toBe(expected);
+    expect(inMidplane(reinforcedMesh, x, y), `STL at ${x}, ${y}`).toBe(expected);
+    if (expected && !inMidplane(plainMesh, x, y)) added++;
+  }
+  expect(added).toBeGreaterThan(0);
+  material.dispose();
+  plain.dispose();
+  reinforced.dispose();
 });
 
   test('multiple crystals can be edited, synced, saved, and loaded with legacy projects', async ({ page }) => {

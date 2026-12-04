@@ -1255,6 +1255,7 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
   const [slotWarningDismissed, setSlotWarningDismissed] = useState(false);
   const [floatingBodyCount, setFloatingBodyCount] = useState(0);
   const [bodyRemovalError, setBodyRemovalError] = useState<string | null>(null);
+  const [bodyRemovalNoticeDismissed, setBodyRemovalNoticeDismissed] = useState(false);
   const prevForceRefreshTokenRef = useRef(forceRefreshToken);
   const hardStopTokenRef = useRef(0);
   const bodiesWorkersRef = useRef(new Map<Worker, string>());
@@ -2087,6 +2088,7 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
   }, [onProcessingChange]);
 
   useEffect(() => {
+    setBodyRemovalNoticeDismissed(false);
     bodiesAnalysisTokenRef.current += 1;
     terminateBodiesWorkers();
     setIsAnalyzingBodies(false);
@@ -2288,6 +2290,7 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
         );
         onBodyRemovalsResetRef.current?.();
         setBodyRemovalError(null);
+        setBodyRemovalNoticeDismissed(false);
 
         if (meshGroupRef.current) {
           sceneRef.current.remove(meshGroupRef.current);
@@ -2548,27 +2551,39 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
         </div>
       )}
 
-      {identifyBodiesMode && isVisible && !loading && (floatingBodyCount > 0 || bodyRemovalError) && (
+      {identifyBodiesMode && isVisible && !loading && !bodyRemovalNoticeDismissed && (floatingBodyCount > 0 || bodyRemovalError) && (
         <div className="absolute top-24 right-4 z-40 max-w-[min(26rem,calc(100%-2rem))]">
           <div role="status" className="rounded-lg border border-orange-400/50 bg-slate-950/95 p-3 text-sm text-orange-100 shadow-xl">
-            {floatingBodyCount > 0 && (
-              <>
-                <p className="font-semibold">{floatingBodyCount} disconnected {floatingBodyCount === 1 ? 'body' : 'bodies'} highlighted.</p>
-                <p className="mt-1 text-xs">
-                  Click a highlighted body to remove it, or remove all highlighted bodies on visible planes.
-                  Removals apply to this generated design and its 3D exports; regenerating restores them.
-                </p>
-                <button
-                  type="button"
-                  disabled={isAnalyzingBodies}
-                  onClick={removeAllFloatingBodies}
-                  className="mt-2 rounded border border-orange-300/50 px-3 py-1 text-xs font-semibold hover:bg-orange-900 disabled:opacity-50"
-                >
-                  Remove all highlighted bodies
-                </button>
-              </>
-            )}
-            {bodyRemovalError && <p role="alert" className="mt-1 text-xs text-red-200">{bodyRemovalError}</p>}
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                {floatingBodyCount > 0 && (
+                  <>
+                    <p className="font-semibold">{floatingBodyCount} disconnected {floatingBodyCount === 1 ? 'body' : 'bodies'} highlighted.</p>
+                    <p className="mt-1 text-xs">
+                      Click a highlighted body to remove it, or remove all highlighted bodies on visible planes.
+                      Removals apply to this generated design and its 3D exports; regenerating restores them.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={isAnalyzingBodies}
+                      onClick={removeAllFloatingBodies}
+                      className="mt-2 rounded border border-orange-300/50 px-3 py-1 text-xs font-semibold hover:bg-orange-900 disabled:opacity-50"
+                    >
+                      Remove all highlighted bodies
+                    </button>
+                  </>
+                )}
+                {bodyRemovalError && <p role="alert" className="mt-1 text-xs text-red-200">{bodyRemovalError}</p>}
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss body removal notice"
+                onClick={() => setBodyRemovalNoticeDismissed(true)}
+                className="rounded px-2 py-1 text-orange-100 hover:bg-orange-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+              >
+                &times;
+              </button>
+            </div>
           </div>
         </div>
       )}

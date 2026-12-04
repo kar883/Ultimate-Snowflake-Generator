@@ -3476,6 +3476,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                         <Toggle label={config.highlightActivePlaneOnly ? t('ON') : t('OFF')} checked={config.highlightActivePlaneOnly} onChange={(c) => onUpdate({ highlightActivePlaneOnly: c })} />
                       </div>
                       {config.slotEnabled && (
+                        <>
                         <div className="flex justify-between items-center">
                           <InfoTooltip label={t('Enable All Slot Bridges')} description={getDescription('Enable All Slot Bridges', t)} />
                           <Toggle
@@ -3484,6 +3485,15 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                             onChange={(checked) => onUpdate({ slotBridgesEnabled: checked })}
                           />
                         </div>
+                        <div className="flex justify-between items-center">
+                          <InfoTooltip label={t('Reinforce Crystal Slots')} description={t('Add local support beside weak crystal slot cuts. Severed sections may still need manual repair.')} />
+                          <Toggle
+                            label={config.crystalSlotReinforcement ? t('ON') : t('OFF')}
+                            checked={config.crystalSlotReinforcement === true}
+                            onChange={(checked) => onUpdate({ crystalSlotReinforcement: checked }, true)}
+                          />
+                        </div>
+                        </>
                       )}
                 </div>
 

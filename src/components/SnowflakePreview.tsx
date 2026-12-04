@@ -30,6 +30,7 @@ const getDescription = (key: string, t?: (key: string) => string): string => {
 
 interface SnowflakePreviewProps {
   config: SnowflakeConfig;
+  crystalMidplanes?: Record<string, Array<Array<[number, number]>>> | null;
   slotStrengthWarnings?: SlotStrengthWarning[];
   globalColor: string;
   globalBevel: boolean;
@@ -72,7 +73,7 @@ const getLayerTextGroups = (layer: LayerConfig): TextGroupConfig[] => {
 };
 
 const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
-  config, slotStrengthWarnings = [], globalColor, globalBevel, globalBevelAmount, globalThickness, slotEnabled, slotLength, slotWidth, svgRef, dynamicFonts, undo, redo, canUndo, canRedo, calculatedDiameter, shortcuts, fontsPreloaded, activeLayerId, syncAllLayers = true, highlightActivePlaneOnly = false, backgroundColor = '#020617', onUpdateConfig
+  config, crystalMidplanes, slotStrengthWarnings = [], globalColor, globalBevel, globalBevelAmount, globalThickness, slotEnabled, slotLength, slotWidth, svgRef, dynamicFonts, undo, redo, canUndo, canRedo, calculatedDiameter, shortcuts, fontsPreloaded, activeLayerId, syncAllLayers = true, highlightActivePlaneOnly = false, backgroundColor = '#020617', onUpdateConfig
 }) => {
   const { t } = useTranslation(config.language || 'en');
   // Use a ref for the font cache so loading a font never triggers an infinite
@@ -133,7 +134,7 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
       if (geometry) nextBounds[layer.id] = geometry.getBBox();
     });
     setPlaneBounds(nextBounds);
-  }, [enabledLayers, inPlaneScale, config.globalStrokeWeight, fontLoadCount]);
+  }, [enabledLayers, inPlaneScale, config.globalStrokeWeight, fontLoadCount, crystalMidplanes]);
 
   const requiredInitialFonts = useMemo(() => {
     const required = new Set<string>();
@@ -1000,6 +1001,9 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
             return enabledLayers.map((layer, index) => {
               const offsetX = (index - (enabledLayers.length - 1) / 2) * layerSpacing;
               const layerColor = globalColor;
+              const useCrystalMidplane = slotEnabled && config.crystalSlotReinforcement === true
+                && getLayerCrystals(layer).some(crystal => crystal.enabled);
+              const midplane = crystalMidplanes?.[layer.id];
               const zRotation = (slotEnabled && index === 0) ? 180 : 0;
               const isActiveLayer = !!activeLayerId && layer.id === activeLayerId;
               const layerOpacity = shouldEmphasizeActiveLayer ? (isActiveLayer ? 1.0 : 0.32) : 1.0;
@@ -1049,63 +1053,47 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
                     {layer.name}
                   </text>
                   <circle cx="0" cy="0" r="2" fill="#ef4444" />
-                  {layer.hangingRing?.enabled && (() => {
-                    const { innerDiameter, outerDiameter } = getHangingRingDimensions(layer.hangingRing);
-                    const ringTubeRadius = (outerDiameter - innerDiameter) / 2;
-                    return (
-                      <g transform="scale(1, -1)">
-                        <circle
-                          cx={layer.hangingRing.x}
-                          cy={layer.hangingRing.y}
-                          r={(innerDiameter + outerDiameter) / 4}
-                          fill="none"
-                          stroke="#22c55e"
-                          strokeWidth={ringTubeRadius}
-                          className="cursor-grab"
-                          onMouseDown={(event) => {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            ringDrag.current = {
-                              layerId: layer.id,
-                              startX: event.clientX,
-                              startY: event.clientY,
-                              originX: layer.hangingRing?.x ?? 0,
-                              originY: layer.hangingRing?.y ?? 0,
-                              rotation: 0,
-                            };
-                          }}
-                          aria-label={`${layer.name} hanging ring`}
-                        />
-                      </g>
-                    );
-                  })()}
                   <g
                     transform={`scale(1, -1) rotate(${zRotation})`}
                   >
                     <g transform={`scale(${inPlaneScale})`}>
                       <g
+                        data-plane-geometry={layer.id}
                         ref={(element) => {
                           if (element) planeGeometryRefs.current.set(layer.id, element);
                           else planeGeometryRefs.current.delete(layer.id);
                         }}
                       >
-                        {renderHubs(layer.hubs, layerColor)}
-                        {renderImages(layer.images || [], layerColor)}
-                        {renderAbstracts(layer.abstracts, layerColor)}
-                        {getLayerCrystals(layer).filter(crystal => crystal.enabled).map((crystal, crystalIndex) => {
-                          const contours = createCrystalContours(crystal, config.globalStrokeWeight);
-                          return <path key={crystal.id ?? crystalIndex} data-crystal-outline={layer.id}
-                            d={contours.map(contour => `M ${contour.map(([x, y]) => `${x},${y}`).join(' L ')} Z`).join(' ')}
-                            fill={layerColor} fillRule="evenodd" />;
-                        })}
-                        {getLayerTextGroups(layer).map((group, index) => (
-                          <React.Fragment key={`${layer.id}-text-${group.id || index}`}>
-                            {renderTextGroup(group, layerColor)}
-                          </React.Fragment>
-                        ))}
+                        {useCrystalMidplane ? (midplane && (
+                          <path data-crystal-midplane={layer.id}
+                            d={midplane.map(contour => `M ${contour.map(([x, y]) => `${x / inPlaneScale},${y / inPlaneScale}`).join(' L ')} Z`).join(' ')}
+                            fill={layerColor} fillRule="evenodd" />
+                        )) : (
+                          <>
+                            {renderHubs(layer.hubs, layerColor)}
+                            {renderImages(layer.images || [], layerColor)}
+                            {renderAbstracts(layer.abstracts, layerColor)}
+                            {getLayerCrystals(layer).filter(crystal => crystal.enabled).map((crystal, crystalIndex) => {
+                              const contours = createCrystalContours(crystal, config.globalStrokeWeight);
+                              return <path key={crystal.id ?? crystalIndex} data-crystal-outline={layer.id}
+                                d={contours.map(contour => `M ${contour.map(([x, y]) => `${x},${y}`).join(' L ')} Z`).join(' ')}
+                                fill={layerColor} fillRule="evenodd" />;
+                            })}
+                            {getLayerTextGroups(layer).map((group, index) => (
+                              <React.Fragment key={`${layer.id}-text-${group.id || index}`}>
+                                {renderTextGroup(group, layerColor)}
+                              </React.Fragment>
+                            ))}
+                          </>
+                        )}
                       </g>
                     </g>
-                    {renderSlotPreview(layer, index, enabledLayers, slotLength, slotWidth)}
+                    {!useCrystalMidplane && renderSlotPreview(layer, index, enabledLayers, slotLength, slotWidth)}
+                    {useCrystalMidplane && !midplane && (
+                      <text x="0" y="0" textAnchor="middle" fill="#cbd5e1" transform="scale(1, -1)">
+                        {t('Generating midplane...')}
+                      </text>
+                    )}
                     {slotStrengthWarnings.filter(warning => warning.layerId === layer.id).map(warning => (
                       <circle key={warning.layerId} data-slot-strength-highlight={layer.id}
                         cx={warning.x} cy={warning.y} r={4 / viewTransform.scale}
@@ -1191,6 +1179,51 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
               );
             });
           })()}
+          {enabledLayers.map((layer, index) => {
+            if (!layer.hangingRing?.enabled) return null;
+            const { innerDiameter, outerDiameter } = getHangingRingDimensions(layer.hangingRing);
+            const ringTubeRadius = (outerDiameter - innerDiameter) / 2;
+            const shouldEmphasizeActiveLayer = highlightActivePlaneOnly && !syncAllLayers && enabledLayers.length > 1;
+            const isActiveLayer = !!activeLayerId && layer.id === activeLayerId;
+            const layerOpacity = shouldEmphasizeActiveLayer ? (isActiveLayer ? 1 : 0.32) : 1;
+            const emphasisFilter = shouldEmphasizeActiveLayer
+              ? (isActiveLayer ? 'drop-shadow(0 0 10px rgba(14,165,233,0.65))' : 'grayscale(0.45) brightness(0.72)')
+              : 'none';
+            const offsetX = (index - (enabledLayers.length - 1) / 2) * layerSpacing;
+            return (
+              <g
+                key={`${layer.id}-hanging-ring-overlay`}
+                data-hanging-ring-overlay={layer.id}
+                transform={`translate(${offsetX}, 0)`}
+                style={{ opacity: layerOpacity, filter: emphasisFilter }}
+              >
+                <g transform="scale(1, -1)">
+                  <circle
+                    cx={layer.hangingRing.x}
+                    cy={layer.hangingRing.y}
+                    r={(innerDiameter + outerDiameter) / 4}
+                    fill="none"
+                    stroke="#ef4444"
+                    strokeWidth={ringTubeRadius}
+                    className="cursor-grab"
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      ringDrag.current = {
+                        layerId: layer.id,
+                        startX: event.clientX,
+                        startY: event.clientY,
+                        originX: layer.hangingRing?.x ?? 0,
+                        originY: layer.hangingRing?.y ?? 0,
+                        rotation: 0,
+                      };
+                    }}
+                    aria-label={`${layer.name} hanging ring`}
+                  />
+                </g>
+              </g>
+            );
+          })}
         </g>
       </svg>
       {!layersVisible && (

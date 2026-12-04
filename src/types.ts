@@ -280,6 +280,8 @@ export interface SnowflakeConfig {
   /** Opt-in: build slotted layers purely with Manifold (2D union -> extrude -> subtract), no repair/fallbacks. */
   manifoldExact?: boolean;
   slotBridgesEnabled: boolean;
+  /** Opt-in local reinforcement of weak crystal material beside slot cuts. */
+  crystalSlotReinforcement?: boolean;
   slotLength: number;
   /** When enabled, derive the base slot reach from the generated model diameter. */
   automaticSlotLength?: boolean;

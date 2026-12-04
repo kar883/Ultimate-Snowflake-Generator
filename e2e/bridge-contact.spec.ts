@@ -4,6 +4,81 @@ import * as fs from 'node:fs';
 import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 
+test('midplane slice reflects an angled slot at the requested depth', async ({ page }) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const manifoldPath = '/src/manifoldCSG.ts';
+    const threePath = '/node_modules/three/build/three.module.js';
+    const { manifoldSliceGeometry, manifoldSubtract } = await import(manifoldPath);
+    const THREE = await import(threePath);
+    const body = new THREE.BoxGeometry(20, 10, 4);
+    const cutter = new THREE.BoxGeometry(10, 2, 20);
+    cutter.rotateX(Math.PI / 6);
+    cutter.translate(5, 0, 0);
+    const cut = await manifoldSubtract(body, [cutter], { strict: true });
+    const center = await manifoldSliceGeometry(cut, 0);
+    const lower = await manifoldSliceGeometry(cut, -1.5);
+    const inside = (contours: number[][][], x: number, y: number) => contours.reduce((filled, polygon) => {
+      let hit = false;
+      for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+        const [xi, yi] = polygon[i], [xj, yj] = polygon[j];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) hit = !hit;
+      }
+      return filled !== hit;
+    }, false);
+    const samples = {
+      centerSlot: inside(center, 5, 0),
+      centerEdge: inside(center, 5, 1.5),
+      lowerEdge: inside(lower, 5, 1.5),
+    };
+    [body, cutter, cut].forEach(geometry => geometry.dispose());
+    return samples;
+  });
+  expect(result).toEqual({ centerSlot: false, centerEdge: true, lowerEdge: false });
+});
+
+test('local reinforcement strengthens surviving slot walls without filling the mating channel', async ({ page }) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const manifoldPath = '/src/manifoldCSG.ts';
+    const strengthPath = '/src/utils/slotStrength.ts';
+    const reinforcementPath = '/src/utils/slotReinforcement.ts';
+    const threePath = '/node_modules/three/build/three.module.js';
+    const { manifoldSubtract, manifoldUnionGeometries } = await import(manifoldPath);
+    const { sampleSlotStrength, analyzeSlotStrength } = await import(strengthPath);
+    const { createSlotReinforcement } = await import(reinforcementPath);
+    const THREE = await import(threePath);
+    const source = new THREE.BoxGeometry(20, 4, 3);
+    const cutter = new THREE.BoxGeometry(20, 2.4, 10);
+    const profile = { length: 20, xOffset: -10, width: 2.4 };
+    const first = await manifoldSubtract(source, [cutter], { strict: true });
+    const samples = sampleSlotStrength('base', source, first, [profile]);
+    const support = await createSlotReinforcement(samples, 3, 0, 4, false);
+    if (!support) throw new Error('Expected reinforcement geometry');
+    const reinforced = await manifoldUnionGeometries([source, support]);
+    const result = await manifoldSubtract(reinforced, [cutter], { strict: true });
+    const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(result, material);
+    const hit = (x: number, y: number) => new THREE.Raycaster(
+      new THREE.Vector3(x, y, 10), new THREE.Vector3(0, 0, -1),
+    ).intersectObject(mesh).length > 0;
+    const values = {
+      hadWeakness: samples.some((sample: { cutThrough: boolean }) => !sample.cutThrough),
+      remainingWarning: analyzeSlotStrength('base', source, result, [profile]),
+      channelOpen: !hit(0, 0),
+      reinforcedWall: hit(0, 3),
+      cutThroughOnly: await createSlotReinforcement(
+        [{ layerId: 'base', width: 0, cutThrough: true, x: 0, y: 0, z: 0, profileIndex: 0 }],
+        3, 0, 4, false,
+      ) === null,
+    };
+    [source, cutter, first, support, reinforced, result].forEach(geometry => geometry.dispose());
+    material.dispose();
+    return values;
+  });
+  expect(result).toEqual({ hadWeakness: true, remainingWarning: null, channelOpen: true, reinforcedWall: true, cutThroughOnly: true });
+});
+
 test('bridge follows contact contours and preserves only interior gaps', async ({ page }) => {
   await page.goto('/');
   const result = await page.evaluate(async () => {

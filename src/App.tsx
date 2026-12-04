@@ -38,6 +38,7 @@ import {
   manifoldFilletPrism,
   manifoldProfileCutAndExtrude,
   manifoldRemoveTinyComponents,
+  manifoldSliceGeometry,
   manifoldSubtract,
   manifoldUnionAndExtrudeShapeInstances,
   manifoldUnionGeometries,
@@ -52,7 +53,8 @@ import { getAdjustedGlyphPathCommands, getPathCommandBounds, makePathFromCommand
 import { simplifyStraightSegments } from './utils/simplifyStraightSegments';
 import { getHubOutlinePoints } from './utils/hubGeometry';
 import { createCrystalOutline, createCrystalShape, getLayerCrystals, validateCrystalConfig } from './utils/crystalGeometry';
-import { analyzeSlotStrength, type SlotStrengthWarning } from './utils/slotStrength';
+import { analyzeSlotStrength, sampleSlotStrength, type SlotStrengthWarning } from './utils/slotStrength';
+import { createSlotReinforcement } from './utils/slotReinforcement';
 // @ts-ignore
 // import { fillHolesManifold } from './holeFillingRepair'; // Temporarily commented
 import { geometryCache, makeTextKey, makeHubKey, makeAbstractKey, /*makeSlotKey,*/ getOrCreateGeometry, clearGeometryCache, modelCache3D, modelCache2D, hashConfig, /*slotCutCache,*/ makeUnderlineKey } from './geometryCache';
@@ -2187,6 +2189,7 @@ const applyWatertightSlotCuts = async (
     logTopologyWarnings?: boolean;
     useBakedProfile?: boolean;
     bridgeEdgeProfile: BridgeEdgeProfile;
+    slotReferenceGeometry?: THREE_ACTUAL.BufferGeometry;
   },
   signal?: AbortSignal
 ): Promise<THREE_ACTUAL.BufferGeometry> => {
@@ -2230,14 +2233,15 @@ const applyWatertightSlotCuts = async (
   
   // Slotted planes are extruded to exactly extrusionDepth (bevel is carved inside it).
   const materialThickness = config.extrusionDepth;
-  const modelDiameter = getGeometryDiameter(layerGeo);
+  const slotReference = options.slotReferenceGeometry ?? layerGeo;
+  const modelDiameter = getGeometryDiameter(slotReference);
   const measuredRearReach = measureRearReach(
-    layerGeo,
+    slotReference,
     -(layer.primary.rotationOffset ?? 0),
     1e6
   ) + 0.5;
   const measuredForwardReach = measureRearReach(
-    layerGeo,
+    slotReference,
     180 - (layer.primary.rotationOffset ?? 0),
     1e6
   ) + 0.5;
@@ -4342,6 +4346,7 @@ const App: React.FC = () => {
       sourceSig: makeGeometryFingerprint(sourceGeo),
       slotMode: cfg.slotMode,
       slotEnabled: cfg.slotEnabled,
+      crystalSlotReinforcement: cfg.crystalSlotReinforcement === true,
       slotLength: cfg.slotLength,
       slotWidth: cfg.slotWidth,
       extrusionDepth: cfg.extrusionDepth,
@@ -4589,6 +4594,7 @@ const App: React.FC = () => {
              ('slotLength' in updates) ||
              ('slotWidth' in updates) ||
              ('slotMode' in updates) ||
+             ('crystalSlotReinforcement' in updates) ||
              ('slotBakedProfileEnabled' in updates) ||
              ('manifoldExact' in updates) ||
              ('globalStrokeWeight' in updates) ||
@@ -5173,6 +5179,7 @@ const App: React.FC = () => {
     group.userData.slotStrengthWarnings = [];
     group.userData.slotStrengthAnalysisFailed = false;
     group.userData.slotStrengthAnalyzed = generationMode === 'preview' || generationMode === 'refresh';
+    group.userData.crystalMidplanes = {};
     // Keep full enabled context for slot mating logic, while optionally exporting
     // only a subset of planes.
     const slotContextLayers = config.layers.filter(l => l.enabled);
@@ -6277,6 +6284,10 @@ const App: React.FC = () => {
         const forceWorkerSlotCut = mergedLayerGeo.attributes.position.count > FORCE_WORKER_SLOT_CUT_VERTEX_THRESHOLD;
 
         let cutSourceGeo = mergedLayerGeo;
+        const crystalForStrength = config.slotEnabled && config.crystalSlotReinforcement && crystalGeometry
+          ? crystalGeometry.clone()
+          : null;
+        try {
         if (config.slotEnabled) {
           const cutWithSlotCache = async (
             sourceGeo: THREE_ACTUAL.BufferGeometry,
@@ -6300,7 +6311,7 @@ const App: React.FC = () => {
             );
 
             return getOrCreateSlotCutGeometry(slotCutKey, isPreview, async (signal) => {
-              const cut = await applyWatertightSlotCuts(
+              let cut = await applyWatertightSlotCuts(
                 sourceGeo,
                 layer,
                 slotContextIndex,
@@ -6317,6 +6328,50 @@ const App: React.FC = () => {
                 },
                 signal
               );
+              if (crystalForStrength) {
+                try {
+                  const rotation = -(layer.primary.rotationOffset ?? 0);
+                  const profiles = createSlotProfilesForLayer(
+                    layer, slotContextIndex, slotContextLayers, config, config.extrusionDepth,
+                    getGeometryDiameter(sourceGeo),
+                    measureRearReach(sourceGeo, rotation, 1e6) + 0.5,
+                    measureRearReach(sourceGeo, 180 + rotation, 1e6) + 0.5,
+                  );
+                  const samples = sampleSlotStrength(layer.id, crystalForStrength, cut, profiles);
+                  const support = await createSlotReinforcement(
+                    samples, config.extrusionDepth, config.bevelEnabled ? bevelPerSide : 0,
+                    config.bevelSegments, config.bevelType === 'chamfer',
+                  );
+                  if (support) {
+                    let reinforced: THREE_ACTUAL.BufferGeometry | null = null;
+                    try {
+                      reinforced = await manifoldUnionGeometries([sourceGeo, support]);
+                      const recut = await applyWatertightSlotCuts(
+                        reinforced, layer, slotContextIndex, slotContextLayers, config, bevelPerSide,
+                        {
+                          ...opts,
+                          baseIsManifold: true,
+                          bridgeEdgeProfile,
+                          slotReferenceGeometry: sourceGeo,
+                          allowRepair: generationMode !== 'preview',
+                          failOnUncut: true,
+                          logTopologyWarnings: generationMode !== 'preview',
+                          useBakedProfile: false,
+                        },
+                        signal,
+                      );
+                      cut.dispose();
+                      cut = recut;
+                    } finally {
+                      support.dispose();
+                      reinforced?.dispose();
+                    }
+                  }
+                } catch (error) {
+                  if (cut !== sourceGeo) cut.dispose();
+                  throw error;
+                }
+              }
               const topologyWarning = cut.userData?.slotTopologyWarning;
               if (typeof topologyWarning === 'string' && !slotTopologyWarningsRef.current.has(slotCutKey)) {
                 slotTopologyWarningsRef.current.add(slotCutKey);
@@ -6521,7 +6576,7 @@ const App: React.FC = () => {
                 },
               });
             } catch (shapeCutErr) {
-              if (config.manifoldExact) throw shapeCutErr;
+              if (config.manifoldExact || crystalForStrength) throw shapeCutErr;
               console.warn(`2D-unioned slot cut failed for ${layer.name}; retrying with 3D fallback bases`, shapeCutErr);
             }
           }
@@ -6533,7 +6588,7 @@ const App: React.FC = () => {
                 preferWorker: preferWorkerPreviewCut,
               });
             } catch (unionCutErr) {
-              if (config.manifoldExact && (generationMode === 'export' || generationMode === 'validation')) throw unionCutErr;
+              if (crystalForStrength || (config.manifoldExact && (generationMode === 'export' || generationMode === 'validation'))) throw unionCutErr;
               console.warn(`Manifold slot cut on pre-unioned base failed for ${layer.name}; retrying with merged base`, unionCutErr);
             }
           }
@@ -6545,7 +6600,7 @@ const App: React.FC = () => {
                 preferWorker: preferWorkerPreviewCut,
               });
             } catch (mergedCutErr) {
-              if (generationMode === 'export' || generationMode === 'validation') throw mergedCutErr;
+              if (crystalForStrength || generationMode === 'export' || generationMode === 'validation') throw mergedCutErr;
               console.warn(`Manifold slot cut failed for ${layer.name}; keeping uncut geometry`, mergedCutErr);
               if (enabledCrystals.length > 0 && group.userData.slotStrengthAnalyzed) group.userData.slotStrengthAnalysisFailed = true;
               // Normalize the fallback geometry so downstream repair (which requires indexed geometry) can work.
@@ -6578,6 +6633,9 @@ const App: React.FC = () => {
           layerGeometries.forEach((g) => {
             if (g !== mergedLayerGeo) g.dispose();
           });
+        }
+        } finally {
+          crystalForStrength?.dispose();
         }
 
         const layerMaterialThickness = config.extrusionDepth;
@@ -6673,6 +6731,15 @@ const App: React.FC = () => {
             console.warn(`Could not analyze slot strength for ${layer.name}`, error);
             group.userData.slotStrengthAnalysisFailed = true;
           }
+        }
+
+        if (config.slotEnabled && config.crystalSlotReinforcement && enabledCrystals.length > 0) {
+          cutSourceGeo.computeBoundingBox();
+          const bounds = cutSourceGeo.boundingBox;
+          if (!bounds || bounds.isEmpty()) throw new Error(`Cannot slice empty geometry for ${layer.name}`);
+          group.userData.crystalMidplanes[layer.id] = await manifoldSliceGeometry(
+            cutSourceGeo, (bounds.min.z + bounds.max.z) / 2,
+          );
         }
 
         if (canReuseSyncedPlanes && lIdx === 0 && !syncedTemplateGeo) {
@@ -6810,6 +6877,36 @@ const App: React.FC = () => {
       if (!generationSucceeded) disposeGroupResources(group);
     }
   }, [config, rendered3DConfig, dynamicFonts, loadFont, viewMode, makeModelCacheKey]);
+
+  const [crystalMidplanePreview, setCrystalMidplanePreview] = useState<{
+    configKey: string;
+    contours: Record<string, Array<Array<[number, number]>>>;
+  } | null>(null);
+  const generateMeshForMidplaneRef = useRef(generateMesh);
+  generateMeshForMidplaneRef.current = generateMesh;
+
+  useEffect(() => {
+    if (viewMode !== '2d' || !config.slotEnabled || !config.crystalSlotReinforcement ||
+      !config.layers.some(layer => layer.enabled && getLayerCrystals(layer).some(crystal => crystal.enabled))) {
+      return;
+    }
+    let cancelled = false;
+    const configKey = JSON.stringify(config);
+    const timer = window.setTimeout(() => {
+      generateMeshForMidplaneRef.current(() => {}, config.quality, config, 'preview').then(group => {
+        if (!cancelled) setCrystalMidplanePreview({ configKey, contours: group.userData.crystalMidplanes });
+      }).catch(error => {
+        if (!cancelled) {
+          console.error('Crystal midplane preview failed', error);
+          showNotification('Could not generate the crystal midplane preview.', 'error', 8000);
+        }
+      });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [config, viewMode, showNotification]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -7805,6 +7902,16 @@ const App: React.FC = () => {
       };
       const enabledLayers = config.layers.filter((plane) => plane.enabled);
       const planeSpacing = 260;
+      const needsCrystalMidplane = config.slotEnabled && config.crystalSlotReinforcement &&
+        indicesToExport.some(index => {
+          const layer = config.layers[index];
+          return layer?.enabled && getLayerCrystals(layer).some(crystal => crystal.enabled);
+        });
+      const midplaneGroup = needsCrystalMidplane
+        ? await generateMesh(() => {}, config.quality, config, 'export', {
+            targetLayerIds: indicesToExport.map(index => config.layers[index]?.id).filter(Boolean),
+          })
+        : null;
 
       for (let exportPosition = 0; exportPosition < indicesToExport.length; exportPosition++) {
         const layerIndex = indicesToExport[exportPosition];
@@ -7908,7 +8015,14 @@ const App: React.FC = () => {
               chamferEnd: profile.chamferEnd === undefined ? undefined : profile.chamferEnd / inPlaneScale,
             } : profile)
           : [];
-        const mergedPolygons = await manifoldUnionShapeInstances2D(textInstances, 24, slotProfiles);
+        let mergedPolygons: Array<Array<[number, number]>>;
+        if (midplaneGroup && enabledCrystals.length > 0) {
+          const contours = midplaneGroup.userData.crystalMidplanes[layer.id] as Array<Array<[number, number]>> | undefined;
+          if (!contours) throw new Error(`Missing midplane section for ${layer.name}`);
+          mergedPolygons = contours.map(polygon => polygon.map(([x, y]) => [x / inPlaneScale, y / inPlaneScale]));
+        } else {
+          mergedPolygons = await manifoldUnionShapeInstances2D(textInstances, 24, slotProfiles);
+        }
 
         const validPolygons = mergedPolygons.filter((polygon) =>
           polygon.length >= 3
@@ -9144,6 +9258,7 @@ const App: React.FC = () => {
                     <div className={`absolute inset-0 w-full h-full transition-opacity duration-300 ${viewMode === '2d' ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'}`}>
                         <SnowflakePreview
                             config={config}
+                            crystalMidplanes={crystalMidplanePreview?.configKey === JSON.stringify(config) ? crystalMidplanePreview.contours : null}
                             slotStrengthWarnings={currentSlotStrengthReport?.warnings ?? []}
                             globalColor={config.color}
                             globalBevel={config.bevelEnabled}

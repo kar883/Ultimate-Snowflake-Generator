@@ -49,6 +49,11 @@ test('removes one highlighted body or all bodies from preview and STL export', a
   await expect(page.getByText('Generating…', { exact: true })).toBeHidden({ timeout: 120_000 });
   await page.getByRole('button', { name: 'ID Bodies' }).click();
   await expect(page.getByText('2 disconnected bodies highlighted.')).toBeVisible({ timeout: 120_000 });
+  await page.getByRole('button', { name: 'Dismiss body removal notice' }).click();
+  await expect(page.getByText('2 disconnected bodies highlighted.')).toBeHidden();
+  await page.getByRole('button', { name: 'Bodies: Alert' }).click();
+  await page.getByRole('button', { name: 'ID Bodies' }).click();
+  await expect(page.getByText('2 disconnected bodies highlighted.')).toBeVisible({ timeout: 120_000 });
 
   const canvas = page.locator('[data-tutorial="preview"] canvas').first();
   const canvasSize = await canvas.boundingBox();

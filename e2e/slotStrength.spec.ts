@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
-import { analyzeSlotStrength } from '../src/utils/slotStrength';
+import { analyzeSlotStrength, sampleSlotStrength } from '../src/utils/slotStrength';
 
 const box = (width: number, y: number) => {
   const geometry = new THREE.BoxGeometry(20, width, 3);
@@ -25,6 +25,20 @@ test('slot analysis measures remaining material rather than the configured arm w
   expect(analyzeSlotStrength('base', original, reinforced, [profile])).toBeNull();
   expect(analyzeSlotStrength('base', original, original, [profile])).toBeNull();
   [original, lower, upper, slotted, reinforced].forEach(geometry => geometry.dispose());
+});
+
+test('slot analysis finds weak sections and counts reinforcement outside the original outline', () => {
+  const original = box(4, 0);
+  const weak = box(1, -1.5);
+  const reinforced = box(2.5, -2.25);
+  const profile = { xOffset: -10, length: 20, width: 3 };
+  const samples = sampleSlotStrength('base', original, weak, [profile]);
+  expect(samples.length).toBeGreaterThan(3);
+  expect(samples.some(sample => !sample.cutThrough && sample.width < 2)).toBe(true);
+  expect(analyzeSlotStrength('base', original, reinforced, [profile])).toBeNull();
+  original.dispose();
+  weak.dispose();
+  reinforced.dispose();
 });
 
 test('slot analysis distinguishes a completely cut section and respects slot rotation', () => {
