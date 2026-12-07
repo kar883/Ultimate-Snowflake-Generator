@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { AppearanceSettings, SnowflakeConfig, TextGroupConfig, HubConfig, CharOffset, LayerConfig, AbstractConfig, CrystalConfig, DesignQuality, UnderlineConfig, ShortcutConfig, ImageConfig, createDefaultImage, getHangingRingDimensions } from './types';
-import { CURSIVE_FONTS, FONT_TTF_URLS, BOLD_FONT_URLS, BOLD_FONT_THRESHOLD } from './constants';
+import { AppearanceSettings, SnowflakeConfig, TextGroupConfig, HubConfig, CharOffset, LayerConfig, AbstractConfig, CrystalConfig, DesignQuality, UnderlineConfig, ShortcutConfig, ShortcutDef, ImageConfig, createDefaultImage, getHangingRingDimensions } from './types';
+import { CURSIVE_FONTS, FONT_TTF_URLS } from './constants';
 import { useFontPreloader } from './utils/fontPreloader';
 import ControlPanel from './components/ControlPanel';
 import SnowflakePreview from './components/SnowflakePreview';
@@ -55,6 +55,7 @@ import { getHubOutlinePoints } from './utils/hubGeometry';
 import { createCrystalOutline, createCrystalShape, getLayerCrystals, validateCrystalConfig } from './utils/crystalGeometry';
 import { analyzeSlotStrength, sampleSlotStrength, type SlotStrengthWarning } from './utils/slotStrength';
 import { createSlotReinforcement } from './utils/slotReinforcement';
+import { offsetBoldShapes } from './utils/boldShapes';
 // @ts-ignore
 // import { fillHolesManifold } from './holeFillingRepair'; // Temporarily commented
 import { geometryCache, makeTextKey, makeHubKey, makeAbstractKey, /*makeSlotKey,*/ getOrCreateGeometry, clearGeometryCache, modelCache3D, modelCache2D, hashConfig, /*slotCutCache,*/ makeUnderlineKey } from './geometryCache';
@@ -807,11 +808,16 @@ const useUserFeedback = () => {
 
 const useKeyboardShortcuts = (
     shortcuts: ShortcutConfig,
-    callbacks: { [key in keyof ShortcutConfig]?: () => void } & { forceUpdate3D: () => void }
+    callbacks: { [key in keyof ShortcutConfig]?: () => void } & { forceUpdate3D: () => void },
+    disabled: boolean
 ) => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const isInput = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      if (disabled || document.querySelector('[data-shortcuts-modal]') || e.defaultPrevented || e.isComposing || e.repeat) return;
+      const target = e.target;
+      const isInput = target instanceof HTMLElement &&
+        (target.isContentEditable || target instanceof HTMLInputElement ||
+         target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement);
 
       if (e.key === 'Enter' && !isInput) {
           e.preventDefault();
@@ -820,12 +826,14 @@ const useKeyboardShortcuts = (
       }
 
       if (isInput) {
-        if (!e.ctrlKey && !e.altKey && !e.metaKey) return;
+        return;
       }
 
-      const check = (def: any) => {
+      const check = (def: ShortcutDef | undefined) => {
           if (!def) return false;
-          return e.key.toLowerCase() === def.key.toLowerCase() &&
+          const key = /^[0-9]$/.test(def.key) && /^Digit[0-9]$/.test(e.code)
+            ? e.code.slice(-1) : e.key.toLowerCase();
+          return key === def.key.toLowerCase() &&
                  !!e.ctrlKey === !!def.ctrlKey &&
                  !!e.shiftKey === !!def.shiftKey &&
                  !!e.altKey === !!def.altKey &&
@@ -844,7 +852,7 @@ const useKeyboardShortcuts = (
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [shortcuts, callbacks]);
+  }, [shortcuts, callbacks, disabled]);
 };
 
 // ... Geometry helpers condensed ...
@@ -3489,6 +3497,7 @@ const syncLayerLegacyTextFields = (layer: LayerConfig, groupsInput?: TextGroupCo
 const LEGACY_USER_DEFAULTS_STORAGE_KEY = 'snowflake-user-defaults-v1';
 const USER_DEFAULTS_STORAGE_KEY = 'snowflake-user-defaults-v2';
 const NEW_TEXT_DEFAULTS_STORAGE_KEY = 'snowflake-new-text-defaults-v1';
+const SHORTCUTS_STORAGE_KEY = 'snowflake-shortcuts-v1';
 // Cut Slots on/off and per-plane on/off are saved separately so the general
 // "save as default" never turns slots or extra planes on at startup by accident.
 const STARTUP_VISIBILITY_STORAGE_KEY = 'snowflake-startup-visibility-v1';
@@ -3854,7 +3863,31 @@ const App: React.FC = () => {
   }, []);
   const [designDiameter, setDesignDiameter] = useState(0);
   const [activeTab, setActiveTab] = useState<'global' | 'text' | 'Letter Ctrl' | 'hubs' | 'abstract' | 'crystal' | 'planes' | 'images'>('text');
-  const [shortcuts, setShortcuts] = useState<ShortcutConfig>(DEFAULT_SHORTCUTS);
+  const [shortcuts, setShortcuts] = useState<ShortcutConfig>(() => {
+    try {
+      const raw = localStorage.getItem(SHORTCUTS_STORAGE_KEY);
+      if (!raw) return DEFAULT_SHORTCUTS;
+      const saved = JSON.parse(raw) as Partial<ShortcutConfig>;
+      const merged = { ...DEFAULT_SHORTCUTS };
+      for (const action of Object.keys(DEFAULT_SHORTCUTS) as (keyof ShortcutConfig)[]) {
+        const shortcut = saved?.[action];
+        if (shortcut && typeof shortcut.key === 'string' && shortcut.key.length > 0) {
+          merged[action] = shortcut;
+        }
+      }
+      return merged;
+    } catch (error) {
+      console.warn('Unable to load saved shortcuts:', error);
+      return DEFAULT_SHORTCUTS;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(SHORTCUTS_STORAGE_KEY, JSON.stringify(shortcuts));
+    } catch (error) {
+      console.error('Unable to save shortcuts:', error);
+    }
+  }, [shortcuts]);
   const [language, setLanguage] = useState<string>('en');
   const { t } = useTranslation(language);
   const [showTooltips, setShowTooltips] = useState<boolean>(true);
@@ -3928,6 +3961,8 @@ const App: React.FC = () => {
   const [floatingBodiesByLayer, setFloatingBodiesByLayer] = useState<Record<string, boolean>>({});
   const removedBodiesRef = useRef<{ configKey: string; bodies: RemovedBody[] } | null>(null);
   const [isProcessing3D, setIsProcessing3D] = useState(false);
+  const [isGeneratingMesh, setIsGeneratingMesh] = useState(false);
+  const [backgroundMeshJobs, setBackgroundMeshJobs] = useState(0);
   const anyFloatingBodies = useMemo(
     () => Object.values(floatingBodiesByLayer).some(Boolean),
     [floatingBodiesByLayer]
@@ -4141,6 +4176,14 @@ const App: React.FC = () => {
     setIsProcessing3D(false);
     cancelAllSlotCuts({ includePreview: true, terminateCSGWorker: true });
   }, [cancelAllSlotCuts]);
+
+  const clearDesignCaches = useCallback(() => {
+    clearGeometryCache();
+    clearSlotCutResultCache();
+    clearSlotCache();
+    improvedSlotCutCache.clear();
+    hubFilletInfoCache.clear();
+  }, [clearSlotCutResultCache]);
 
   // Escape key handler to stop ongoing computation Ã¢â‚¬â€ placed after cancelAllSlotCuts is declared
   useEffect(() => {
@@ -5202,6 +5245,9 @@ const App: React.FC = () => {
         onProgress(Math.min(0.99, completedOps / totalOps));
         await new Promise(r => setTimeout(r, 10));
     };
+    const yieldGeneration = async () => {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+    };
 
     const buildLayerSyncSignature = (layer: LayerConfig): string => JSON.stringify({
       primary: layer.primary,
@@ -5374,25 +5420,8 @@ const App: React.FC = () => {
     const font = await loadFont(fontName, url);
     ensureNotStopped();
     if (font) {
-      // BOLD FONT VARIANT FALLBACK (E part of B+E)
-      // If high stroke weight and bold variant available, try loading it
       const totalStrokeWeight = (config.globalStrokeWeight || 0) + (textGroup.thickness || 0);
-      const boldUrl = BOLD_FONT_URLS[fontName];
-      let finalFont = font;
-
-      if (totalStrokeWeight >= BOLD_FONT_THRESHOLD && boldUrl) {
-        try {
-          console.log(`Ã°Å¸Å½Â¯ Attempting bold font variant for ${fontName}`);
-          const boldFont = await loadFont(`${fontName}-Bold`, boldUrl);
-          ensureNotStopped();
-          if (boldFont) {
-            finalFont = boldFont;
-            console.log(`Ã¢Å“â€¦ Using bold font variant for ${fontName}`);
-          }
-        } catch (boldError) {
-          console.warn(`Ã¢Å¡Â Ã¯Â¸Â Bold font variant failed for ${fontName}, using regular with path offsetting`);
-        }
-      }
+      const finalFont = font;
       const scale = textGroup.fontSize / finalFont.unitsPerEm;
       const glyphs = finalFont.stringToGlyphs(textGroup.text);
       let textShapes: THREE_ACTUAL.Shape[] = [];
@@ -5420,45 +5449,8 @@ const App: React.FC = () => {
       // Combine all shapes for processing
       const shapes = [...textShapes, ...nonTextShapes];
 
-      // ==================================================================
-      // BOLDNESS PROCESSING - Using bevel expansion for valid geometry
-      // ==================================================================
-      // Calculate boldness bevel amount (strokeWidth/2 mimics SVG stroke centered on path)
-      const boldnessBevel = totalStrokeWeight > 0.1 ? totalStrokeWeight / 2 : 0;
-      const shouldApplyBoldness = totalStrokeWeight > 0.1 && !(totalStrokeWeight >= BOLD_FONT_THRESHOLD && boldUrl);
-
-      // Create extrude settings with boldness bevel added to regular bevel.
-      // Cap boldness bevelSegments to 3 to prevent vertex count explosion when
-      // boldness adds a large bevel on top of the regular bevel.
-      const textExtrudeSettings = {
-        ...extrudeSettings,
-        bevelEnabled: true, // Always enable when boldness is applied
-        bevelThickness: Math.min(bevelPerSide + boldnessBevel, maxBevelPerSide),
-        bevelSize: bevelPerSide + boldnessBevel,
-        bevelSegments: config.bevelEnabled && config.bevelType === 'chamfer'
-          ? 1
-          : Math.min(3, Math.max(2, bevelSegCap)),
-        depth: Math.max(
-          0.001,
-          effectiveDepth - (2 * Math.min(bevelPerSide + boldnessBevel, maxBevelPerSide))
-        ),
-      };
-      maxLayerBevelThickness = Math.max(maxLayerBevelThickness, textExtrudeSettings.bevelThickness);
-      maxLayerBevelSize = Math.max(maxLayerBevelSize, textExtrudeSettings.bevelSize);
-      maxLayerBevelSegments = Math.max(maxLayerBevelSegments, textExtrudeSettings.bevelSegments);
-
-      if (shouldApplyBoldness) {
-        console.log('Ã°Å¸Å½Â¨ Applying boldness via bevel expansion:', {
-          globalStrokeWeight: config.globalStrokeWeight,
-          textThickness: textGroup.thickness,
-          total: totalStrokeWeight,
-          boldnessBevel,
-          finalBevelSize: textExtrudeSettings.bevelSize
-        });
-      }
-
+      const textExtrudeSettings = extrudeSettings;
       const unionTextShapes = shapes;
-      // ==================================================================
 
       const textKey = makeTextKey(
         layer.id,
@@ -5473,7 +5465,8 @@ const App: React.FC = () => {
         textExtrudeSettings.bevelSegments,
         textExtrudeSettings.curveSegments,
       ) + (slotUsesBeveledSolids ? '::slotted-depth' : '');
-      const groupGeo = getOrCreateGeometry(geometryCache.text, textKey, () => new THREE_ACTUAL.ExtrudeGeometry(shapes, textExtrudeSettings));
+      const groupGeo = getOrCreateGeometry(geometryCache.text, textKey, () =>
+        new THREE_ACTUAL.ExtrudeGeometry(offsetBoldShapes(shapes, totalStrokeWeight, curveSeg), textExtrudeSettings));
 
             // Underline Logic
             const uConf = textGroup.underline;
@@ -5484,9 +5477,8 @@ const App: React.FC = () => {
 
             if (uConf && uConf.enabled) {
               const t = uConf.thickness + (config.globalStrokeWeight || 0);
-              const underlineStrokeBevel = (config.globalStrokeWeight || 0) / 2;
               const underlineBevelSize = Math.min(
-                bevelPerSide + underlineStrokeBevel,
+                bevelPerSide,
                 Math.max(0, (t / 2) - 0.0001),
               );
               const halfT = Math.max(0.0001, (t / 2) - underlineBevelSize);
@@ -5612,22 +5604,16 @@ const App: React.FC = () => {
             }
 
             if (underlineShapes.length > 0) {
-                const underlineStrokeBevel = (config.globalStrokeWeight || 0) / 2;
                 const underlineBevelSize = Math.min(
-                  bevelPerSide + underlineStrokeBevel,
+                  bevelPerSide,
                   Math.max(0, ((uConf.thickness + (config.globalStrokeWeight || 0)) / 2) - 0.0001),
                 );
                 const underlineExtrudeSettings = {
                   ...textExtrudeSettings,
                   bevelSize: underlineBevelSize,
-                  bevelThickness: Math.min(bevelPerSide + underlineStrokeBevel, maxBevelPerSide),
-                  depth: Math.max(
-                    0.001,
-                    effectiveDepth - (2 * Math.min(bevelPerSide + underlineStrokeBevel, maxBevelPerSide)),
-                  ),
                 };
                 underlineExtrusionDepth = underlineExtrudeSettings.depth;
-                underlineBevelExpansion = config.globalStrokeWeight || 0;
+                underlineBevelExpansion = underlineBevelSize * 2;
                 const underlineKey = makeUnderlineKey(
                   layer.id,
                   textGroup,
@@ -6192,9 +6178,12 @@ const App: React.FC = () => {
       const textGroups = getLayerTextGroups(layer);
       for (const textGroup of textGroups) {
         await processTextGroup(textGroup);
+        await yieldGeneration();
       }
       await processHubs(layer.hubs);
+      await yieldGeneration();
       processAbstracts(layer.abstracts);
+      await yieldGeneration();
       const crystalGeometries: THREE_ACTUAL.BufferGeometry[] = [];
       for (const crystal of enabledCrystals) {
         const shape = createCrystalShape(crystal, config.globalStrokeWeight);
@@ -6886,27 +6875,33 @@ const App: React.FC = () => {
   generateMeshForMidplaneRef.current = generateMesh;
 
   useEffect(() => {
-    if (viewMode !== '2d' || !config.slotEnabled || !config.crystalSlotReinforcement ||
+    if (viewMode !== '2d' || isGeneratingMesh || !config.slotEnabled || !config.crystalSlotReinforcement ||
       !config.layers.some(layer => layer.enabled && getLayerCrystals(layer).some(crystal => crystal.enabled))) {
       return;
     }
     let cancelled = false;
     const configKey = JSON.stringify(config);
-    const timer = window.setTimeout(() => {
-      generateMeshForMidplaneRef.current(() => {}, config.quality, config, 'preview').then(group => {
+    const timer = window.setTimeout(async () => {
+      setBackgroundMeshJobs(count => count + 1);
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      try {
+        if (cancelled) return;
+        const group = await generateMeshForMidplaneRef.current(() => {}, config.quality, config, 'preview');
         if (!cancelled) setCrystalMidplanePreview({ configKey, contours: group.userData.crystalMidplanes });
-      }).catch(error => {
+      } catch (error) {
         if (!cancelled) {
           console.error('Crystal midplane preview failed', error);
           showNotification('Could not generate the crystal midplane preview.', 'error', 8000);
         }
-      });
+      } finally {
+        setBackgroundMeshJobs(count => count - 1);
+      }
     }, 350);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [config, viewMode, showNotification]);
+  }, [config, viewMode, isGeneratingMesh, showNotification]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -7308,41 +7303,6 @@ const App: React.FC = () => {
     if (latest <= 0) return null;
     return new Date(latest).toLocaleString();
   }, [estimateCalibrationReadout]);
-  const bridgeVariantPrecomputeSeqRef = useRef(0);
-  useEffect(() => {
-    if (viewMode !== '3d') return;
-    if (!rendered3DConfig.slotEnabled) return;
-    if (isProcessing3D || isComputingSlots) return;
-
-    const currentBridgeOn = rendered3DConfig.slotBridgesEnabled !== false;
-    const oppositeConfig: SnowflakeConfig = {
-      ...rendered3DConfig,
-      slotBridgesEnabled: !currentBridgeOn,
-    };
-
-    const oppositeKey = makeModelCacheKey(oppositeConfig, oppositeConfig.quality);
-    if (modelCache3D.has(oppositeKey)) return;
-
-    const seq = ++bridgeVariantPrecomputeSeqRef.current;
-    const timer = setTimeout(() => {
-      if (seq !== bridgeVariantPrecomputeSeqRef.current) return;
-      generateMesh(() => {}, oppositeConfig.quality, oppositeConfig, 'preview').catch((err) => {
-        console.debug('Bridge variant background precompute skipped/failed:', err);
-      });
-    }, 350);
-
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [
-    viewMode,
-    rendered3DConfig,
-    isProcessing3D,
-    isComputingSlots,
-    makeModelCacheKey,
-    generateMesh,
-  ]);
-
   const estimateExportStats = useCallback(async (
     format: 'stl' | '3mf',
     quality: DesignQuality,
@@ -8338,11 +8298,13 @@ const App: React.FC = () => {
         setExportLoadingKey(null);
         emergencyStopAllProcessing();
         cancelPending3DUpdates();
+        clearDesignCaches();
         tiltAutoManagedRef.current = false;
         tiltLayerSnapshotRef.current = null;
         setConfig(normalizedLoaded);
         setConfig3D(normalizedLoaded);
         setRendered3DIfChanged(normalizedLoaded);
+        setForceRefresh3DToken((prev) => prev + 1);
         setHistory([normalizedLoaded]);
         setHistoryIndex(0);
         showNotification('Project loaded successfully!', 'success');
@@ -9093,14 +9055,11 @@ const App: React.FC = () => {
   const forceRegenerate3D = useCallback(() => {
     cancelPending3DUpdates();
     emergencyStopAllProcessing();
-    clearGeometryCache();
-    clearSlotCutResultCache();
-    clearSlotCache();
-    improvedSlotCutCache.clear();
+    clearDesignCaches();
     setConfig3D(config);
     setRendered3DIfChanged(config);
     setForceRefresh3DToken((prev) => prev + 1);
-  }, [config, cancelPending3DUpdates, emergencyStopAllProcessing, clearGeometryCache, clearSlotCutResultCache, setRendered3DIfChanged]);
+  }, [config, cancelPending3DUpdates, emergencyStopAllProcessing, clearDesignCaches, setRendered3DIfChanged]);
   forceRegenerateRef.current = forceRegenerate3D;
 
   useKeyboardShortcuts(shortcuts, {
@@ -9133,7 +9092,7 @@ const App: React.FC = () => {
     switchToLetterCtrlTab: () => setActiveTab('Letter Ctrl'),
     switchToHubsTab: () => setActiveTab('hubs'),
     switchToAbstractTab: () => setActiveTab('abstract'),
-    // switchToImagesTab is not defined in ShortcutConfig
+    switchToPlanesTab: () => setActiveTab('planes'),
     resetApp: handleResetApp,
     forceUpdate3D: () => {
         cancelPending3DUpdates();
@@ -9141,7 +9100,7 @@ const App: React.FC = () => {
         setRendered3DIfChanged(config);
         showNotification("3D Model Updated", "info", 1000);
     }
-  });
+  }, showShortcutsModal || showTutorial);
 
   // Debug: Track render completion
   // (render logging removed Ã¢â‚¬â€ was calling performance.now() + console.log on every render)
@@ -9175,6 +9134,10 @@ const App: React.FC = () => {
                             onTooltipsChange={(show) => setShowTooltips(show)}
                             onSaveAsDefault={saveCurrentAsDefaults}
                             onRestoreFactoryDefaults={restoreFactoryDefaults}
+                            onClearDesignCaches={() => {
+                              forceRegenerate3D();
+                              showNotification('Design caches cleared and model refreshed.', 'success');
+                            }}
                             appearance={appearance}
                             onAppearanceChange={updateAppearance}
                             onResetAppearance={resetAllAppearance}
@@ -9302,6 +9265,7 @@ const App: React.FC = () => {
                             onBodiesRemoved={recordRemovedBodies}
                             onBodyRemovalsReset={() => { removedBodiesRef.current = null; }}
                             onProcessingChange={setIsProcessing3D}
+                            onMeshGenerationChange={setIsGeneratingMesh}
                             emergencyStopSeq={emergencyStopSeq}
                             forceRefreshToken={forceRefresh3DToken}
                             onForceRefresh={forceRegenerate3D}
@@ -9313,7 +9277,8 @@ const App: React.FC = () => {
                     </div>
 
                     {/* View Toggle + Stop Button */}
-                    <div className="absolute top-4 right-4 z-50 flex gap-2 bg-slate-900/80 rounded-lg p-1 border border-white/10 shadow-lg backdrop-blur">
+                    <div className="absolute top-4 right-4 z-50 flex flex-col items-end gap-2">
+                    <div className="flex gap-2 bg-slate-900/80 rounded-lg p-1 border border-white/10 shadow-lg backdrop-blur">
                         {viewMode === '3d' && (
                           <button
                               onClick={() => {
@@ -9361,7 +9326,12 @@ const App: React.FC = () => {
                             3D
                         </button>
                     </div>
-                    <div data-tutorial="auto-regen" className="absolute top-[3.9rem] right-4 z-50 bg-slate-900/80 rounded-lg p-1.5 border border-white/10 shadow-lg backdrop-blur flex items-center gap-2">
+                    {(isGeneratingMesh || backgroundMeshJobs > 0) && (
+                      <div role="status" aria-live="polite" className="rounded-lg border border-sky-500/30 bg-slate-900/90 px-3 py-2 text-xs font-bold text-sky-200 shadow-lg">
+                        {t('Generating 3D mesh...')}
+                      </div>
+                    )}
+                    <div data-tutorial="auto-regen" className="bg-slate-900/80 rounded-lg p-1.5 border border-white/10 shadow-lg backdrop-blur flex items-center gap-2">
                         <span className="text-[10px] font-bold uppercase text-slate-300">{t('autoRegenerate')}</span>
                         <button
                           onClick={() => setAutoRegenerate3D((prev) => !prev)}
@@ -9370,6 +9340,7 @@ const App: React.FC = () => {
                         >
                           {autoRegenerate3D ? t('ON') : t('OFF')}
                         </button>
+                    </div>
                     </div>
                 </div>
             </div>
@@ -9402,6 +9373,10 @@ const App: React.FC = () => {
                 message={shortcutsModalMessage}
                 onSaveAsDefault={saveCurrentAsDefaults}
                 onRestoreFactoryDefaults={restoreFactoryDefaults}
+                onClearDesignCaches={() => {
+                  forceRegenerate3D();
+                  showNotification('Design caches cleared and model refreshed.', 'success');
+                }}
                 onResetEstimateCalibration={resetEstimateCalibration}
                 estimateCalibrationReadout={estimateCalibrationReadout}
                 estimateCalibrationLastUpdatedLabel={estimateCalibrationLastUpdatedLabel}

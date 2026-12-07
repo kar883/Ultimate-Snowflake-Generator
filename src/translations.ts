@@ -313,6 +313,7 @@ export interface Translations {
   'API Key': string;
   'AI Controls': string;
   'Defaults': string;
+  'Generating 3D mesh...': string;
   'Factory Reset': string;
   'Exporting': string;
   'Keyboard Shortcuts': string;
@@ -681,6 +682,7 @@ export const translations: Record<string, Translations> = {
     'API Key': 'API Key',
     'AI Controls': 'AI Controls',
     'Defaults': 'Defaults',
+    'Generating 3D mesh...': 'Generating 3D mesh...',
     'Factory Reset': 'Factory Reset',
     'Exporting': 'Exporting...',
     'Keyboard Shortcuts': 'Keyboard Shortcuts',
@@ -1048,6 +1050,7 @@ export const translations: Record<string, Translations> = {
     'API Key': 'Clave API',
     'AI Controls': 'Controles IA',
     'Defaults': 'Predeterminados',
+    'Generating 3D mesh...': 'Generando malla 3D...',
     'Factory Reset': 'Restablecimiento de Fábrica',
     'Exporting': 'Exportando...',
     'Keyboard Shortcuts': 'Atajos de Teclado',
@@ -1415,6 +1418,7 @@ export const translations: Record<string, Translations> = {
     'API Key': 'Clé API',
     'AI Controls': 'Contrôles IA',
     'Defaults': 'Valeurs par Défaut',
+    'Generating 3D mesh...': 'Génération du maillage 3D...',
     'Factory Reset': 'Réinitialisation Usine',
     'Exporting': 'Exportation...',
     'Keyboard Shortcuts': 'Raccourcis Clavier',
@@ -1782,6 +1786,7 @@ export const translations: Record<string, Translations> = {
     'API Key': 'API-Schlüssel',
     'AI Controls': 'KI-Steuerung',
     'Defaults': 'Standards',
+    'Generating 3D mesh...': '3D-Netz wird erzeugt...',
     'Factory Reset': 'Werksreset',
     'Exporting': 'Exportiere...',
     'Keyboard Shortcuts': 'Tastaturkürzel',
@@ -2149,6 +2154,7 @@ export const translations: Record<string, Translations> = {
     'API Key': 'API 密钥',
     'AI Controls': 'AI 控制',
     'Defaults': '默认值',
+    'Generating 3D mesh...': '正在生成三维网格...',
     'Factory Reset': '恢复出厂',
     'Exporting': '导出中...',
     'Keyboard Shortcuts': '键盘快捷键',
@@ -2516,6 +2522,7 @@ export const translations: Record<string, Translations> = {
     'API Key': 'APIキー',
     'AI Controls': 'AIコントロール',
     'Defaults': 'デフォルト',
+    'Generating 3D mesh...': '3Dメッシュを生成中...',
     'Factory Reset': '工場出荷時リセット',
     'Exporting': 'エクスポート中...',
     'Keyboard Shortcuts': 'キーボードショートカット',

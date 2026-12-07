@@ -288,6 +288,7 @@ interface ShortcutsModalProps {
   onTooltipsChange?: (show: boolean) => void;
   onSaveAsDefault?: () => void;
   onRestoreFactoryDefaults?: () => void;
+  onClearDesignCaches?: () => void;
   onResetEstimateCalibration?: () => void;
   appearance?: AppearanceSettings;
   onAppearanceChange?: (changes: Partial<AppearanceSettings>) => void;
@@ -339,7 +340,7 @@ const translateShortcutAction = (action: keyof ShortcutConfig, t: (key: string) 
 const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
   isOpen, onClose, onAbout, config, onSave, onReset,
   language = 'en', onLanguageChange, showTooltips, onTooltipsChange,
-  onSaveAsDefault, onRestoreFactoryDefaults, onResetEstimateCalibration, estimateCalibrationReadout, estimateCalibrationLastUpdatedLabel,
+  onSaveAsDefault, onRestoreFactoryDefaults, onClearDesignCaches, onResetEstimateCalibration, estimateCalibrationReadout, estimateCalibrationLastUpdatedLabel,
   appearance = { backgroundColor: '#020617', panelColor: '#0f172a', reduceMotion: false, highContrast: false },
   onAppearanceChange = (_changes: Partial<AppearanceSettings>) => undefined,
   onResetAppearance = () => undefined,
@@ -580,7 +581,7 @@ const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
   );
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+    <div data-shortcuts-modal className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
       <div className="bg-slate-900 rounded-2xl border border-white/10 shadow-2xl w-[600px] max-w-[96vw] max-h-[88vh] flex flex-col">
 
         {/* ── Modal header ─────────────────────────────────────────────── */}
@@ -1032,6 +1033,16 @@ const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
           {activeTab === 'settings' && (
             <div className="space-y-4">
               <div className="p-3 bg-slate-800/30 rounded-xl border border-white/5 space-y-3">
+                <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Design cache</div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Clears generated geometry and previews, then refreshes the model. Saved projects and defaults are not affected.
+                </p>
+                <button onClick={onClearDesignCaches}
+                  className="w-full h-9 rounded-lg bg-sky-600/20 text-sky-200 border border-sky-500/30 text-xs font-black uppercase tracking-wider hover:bg-sky-500 hover:text-white transition-all">
+                  Clear design cache
+                </button>
+              </div>
+              <div className="p-3 bg-slate-800/30 rounded-xl border border-white/5 space-y-3">
                 <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">{t('Defaults')}</div>
                 <p className="text-[11px] text-slate-400 leading-relaxed">
                   {t('startupDefaultsHelp')}
@@ -1177,23 +1188,22 @@ const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
                         <p className="text-[10px] text-slate-500">{t('Measurement Color_desc')}</p>
                       </div>
                       <div className="flex items-center gap-2">
+                        {onSaveAsDefault && (
+                          <button
+                            type="button"
+                            onClick={onSaveAsDefault}
+                            className="rounded p-1 text-slate-500 transition-colors hover:bg-emerald-500 hover:text-white"
+                            title={t('saveDefault')}
+                            aria-label={`${t('saveDefault')} ${t('Measurement Color')}`}
+                          >
+                            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" />
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" />
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" />
+                            </svg>
+                          </button>
+                        )}
                         {measurementColor.toLowerCase() !== '#38bdf8' && (
-                          <>
-                            {onSaveAsDefault && (
-                              <button
-                                type="button"
-                                onClick={onSaveAsDefault}
-                                className="rounded p-1 text-slate-500 transition-colors hover:bg-emerald-500 hover:text-white"
-                                title={t('saveDefault')}
-                                aria-label={`${t('saveDefault')} ${t('Measurement Color')}`}
-                              >
-                                <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" />
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" />
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" />
-                                </svg>
-                              </button>
-                            )}
                             <button
                               type="button"
                               onClick={() => onMeasurementColorChange('#38bdf8')}
@@ -1205,7 +1215,6 @@ const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
                               </svg>
                             </button>
-                          </>
                         )}
                         <input
                           type="color"

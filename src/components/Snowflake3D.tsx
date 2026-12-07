@@ -879,6 +879,7 @@ interface Snowflake3DProps {
   onBodiesRemoved?: (bodies: RemovedBody[], configKey: string) => boolean;
   onBodyRemovalsReset?: () => void;
   onProcessingChange?: (isProcessing: boolean) => void;
+  onMeshGenerationChange?: (isGenerating: boolean) => void;
   emergencyStopSeq?: number;
   forceRefreshToken?: number;
   onForceRefresh: () => void;
@@ -1196,6 +1197,7 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
   onBodiesRemoved,
   onBodyRemovalsReset,
   onProcessingChange,
+  onMeshGenerationChange,
   emergencyStopSeq = 0,
   forceRefreshToken = 0,
   onForceRefresh,
@@ -1217,8 +1219,10 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
   const miniCameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const miniModelGroupRef = useRef<THREE.Group | null>(null);
   const miniAnimRef = useRef<number | null>(null);
+  const miniNeedsRenderRef = useRef(true);
   const isVisibleRef  = useRef(isVisible);
   const frameRef      = useRef(0);
+  const lastGizmoQuaternionRef = useRef<THREE.Quaternion | null>(null);
   const snapAnimRef   = useRef<number | null>(null);
   const gizmoDragRef  = useRef<{
     active: boolean;
@@ -1600,6 +1604,7 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
       miniGroup.remove(child);
       disposeMiniObject(child);
     }
+    miniNeedsRenderRef.current = true;
     if (!source) return;
 
     const clone = source.clone(true);
@@ -1607,11 +1612,6 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
       if (!(child instanceof THREE.Mesh)) return;
       child.geometry = child.geometry.clone();
       const fixedMiniMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
-      if (Array.isArray(child.material)) {
-        child.material.forEach(m => m.dispose());
-      } else {
-        child.material.dispose();
-      }
       child.material = fixedMiniMat;
       child.castShadow = false;
       child.receiveShadow = false;
@@ -1668,7 +1668,10 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
     syncMiniModel();
 
     const animate = () => {
-      renderer.render(scene, camera);
+      if (isVisibleRef.current && miniNeedsRenderRef.current) {
+        renderer.render(scene, camera);
+        miniNeedsRenderRef.current = false;
+      }
       miniAnimRef.current = requestAnimationFrame(animate);
     };
     animate();
@@ -1702,6 +1705,7 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
   useEffect(() => {
     if (!camQ || !miniModelGroupRef.current) return;
     miniModelGroupRef.current.quaternion.copy(camQ).invert();
+    miniNeedsRenderRef.current = true;
   }, [camQ]);
 
   // ── Apply appearance whenever visibility/transparency changes ────
@@ -1758,6 +1762,7 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
       });
       child.material = mat;
     });
+    if (rendererRef.current) rendererRef.current.shadowMap.needsUpdate = true;
     syncMiniModel();
   }, [planeVisibility, planeTransparency, planeTransparencyEnabled, color, showSlotDebug, syncMiniModel, identifyBodiesMode, activeLayerId, syncAllLayers, highlightActivePlaneOnly, config.layers]);
 
@@ -2082,6 +2087,11 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
   }, [loading, isAnalyzingBodies, onProcessingChange]);
 
   useEffect(() => {
+    onMeshGenerationChange?.(loading);
+    return () => onMeshGenerationChange?.(false);
+  }, [loading, onMeshGenerationChange]);
+
+  useEffect(() => {
     return () => {
       onProcessingChange?.(false);
     };
@@ -2144,6 +2154,7 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
     renderer.setClearColor(backgroundColor, 1);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
     rendererRef.current = renderer;
     Object.assign(renderer.domElement.style, {
       width: '100%', height: '100%', display: 'block',
@@ -2158,6 +2169,7 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
     const onContextRestored = () => {
       renderFailed = false;
       setGenerationError(null);
+      renderer.shadowMap.needsUpdate = true;
       resizeRenderer();
     };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
@@ -2194,16 +2206,6 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
 
-    const onControlStart = () => {
-      renderer.shadowMap.autoUpdate = false;
-    };
-    const onControlEnd = () => {
-      renderer.shadowMap.autoUpdate = true;
-      renderer.shadowMap.needsUpdate = true;
-    };
-    controls.addEventListener('start', onControlStart);
-    controls.addEventListener('end', onControlEnd);
-
     controlsRef.current = controls;
 
     const animate = () => {
@@ -2221,7 +2223,11 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
       }
       // Update gizmo every 2 frames to avoid React overhead
       if (frameRef.current++ % 2 === 0 && cameraRef.current) {
-        setCamQ(cameraRef.current.quaternion.clone());
+        const quaternion = cameraRef.current.quaternion;
+        if (!lastGizmoQuaternionRef.current || !lastGizmoQuaternionRef.current.equals(quaternion)) {
+          lastGizmoQuaternionRef.current = quaternion.clone();
+          setCamQ(quaternion.clone());
+        }
       }
     };
     animate();
@@ -2241,8 +2247,6 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
       cancelAnimationFrame(animationFrame);
       resizeObserver.disconnect();
       window.removeEventListener('resize', resizeRenderer);
-      controls.removeEventListener('start', onControlStart);
-      controls.removeEventListener('end', onControlEnd);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       renderer.dispose();
@@ -2271,11 +2275,12 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
     setSlotDisconnectedLayers([]);
     setSlotAnalysisError(null);
     setSlotWarningDismissed(false);
+    const loadToken = hardStopTokenRef.current;
+    setLoading(true);
     const load = async () => {
-      const loadToken = hardStopTokenRef.current;
+      if (cancelled || loadToken !== hardStopTokenRef.current) return;
       const isForcedByExternalToken = forceRefreshToken !== prevForceRefreshTokenRef.current;
       prevForceRefreshTokenRef.current = forceRefreshToken;
-      setLoading(true);
       setConflictCount(0);
       try {
         const mode: 'preview' | 'refresh' = isForcedByExternalToken ? 'refresh' : 'preview';

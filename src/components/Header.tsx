@@ -24,6 +24,7 @@ interface HeaderProps {
   onResetShortcuts?: () => void;
   onSaveAsDefault?: () => void;
   onRestoreFactoryDefaults?: () => void;
+  onClearDesignCaches?: () => void;
   appVersion?: string;
   // Language and tooltips settings
   language?: string;
@@ -59,6 +60,7 @@ const Header: React.FC<HeaderProps> = ({
   onResetShortcuts,
   onSaveAsDefault,
   onRestoreFactoryDefaults,
+  onClearDesignCaches,
   appVersion = '1.2.2',
   language = 'en',
   onLanguageChange,
@@ -273,6 +275,7 @@ const Header: React.FC<HeaderProps> = ({
             onTooltipsChange={onTooltipsChange}
             onSaveAsDefault={onSaveAsDefault}
             onRestoreFactoryDefaults={onRestoreFactoryDefaults}
+            onClearDesignCaches={onClearDesignCaches}
             appearance={appearance}
             onAppearanceChange={onAppearanceChange}
             onResetAppearance={onResetAppearance}

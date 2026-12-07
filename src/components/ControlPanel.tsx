@@ -1752,7 +1752,7 @@ const DeferredTextInput: React.FC<DeferredTextInputProps> = ({ value, onChange, 
                   <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ width: '12px', height: '12px' }}><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" /></svg>
                </button>
             )}
-            {onSaveDefault && showRevert && (
+            {onSaveDefault && (
               <button
                 onClick={onSaveDefault}
                 className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center ml-1"
@@ -1838,7 +1838,7 @@ const ControlRow: React.FC<{ label: string; children: React.ReactNode; onReset?:
                 )}
             </div>
             <div style={{ display: 'flex', alignItems: 'center' }}>
-                {onSaveDefault && isModified && (
+                {onSaveDefault && (
                   <button
                     onClick={onSaveDefault}
                     className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1"
@@ -2410,11 +2410,12 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
             )}
           </div>
           <div className="flex items-center">
-            {(onSaveDefault || onSaveAsDefault) && showRevert && (
+            {(onSaveDefault || onSaveAsDefault) && (
               <button
                 onClick={onSaveDefault || onSaveAsDefault}
                 className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1"
-                title="Save as Default"
+                title={t('saveDefault')}
+                aria-label={`${t('saveDefault')} ${label}`}
                 style={{
                   width: '16px',
                   height: '16px',
@@ -2610,7 +2611,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                                           <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" style={{ width: '12px', height: '12px' }}><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" /></svg>
                                       </button>
                                   )}
-                                      {onSaveAsDefault && config.color !== '#38bdf8' && (
+                                      {onSaveAsDefault && (
                                         <button
                                         onClick={onSaveAsDefault}
                                         className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1"
@@ -2675,7 +2676,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                       <div className={settingsHeaderDotClass}></div>
                       <span className={settingsHeaderLabelClass} data-setting-search-target={t('Edge Profile')}>{t('Edge Profile')}</span>
                         <div className="ml-auto flex items-center">
-                          {onSaveAsDefault && !config.bevelEnabled && <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg></button>}
+                          {onSaveAsDefault && <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg></button>}
                           <Toggle
                             label={config.bevelEnabled ? t('ON') : t('OFF')}
                             checked={config.bevelEnabled}
@@ -2841,7 +2842,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                           )}
                        </div>
                        <div className="flex items-center gap-2">
-                          {onSaveAsDefault && currentArmRadius !== 95 && (
+                          {onSaveAsDefault && (
                             <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}>
                               <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg>
                             </button>
@@ -2910,7 +2911,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                   <div className={settingsHeaderDotClass}></div>
                   <span className={settingsHeaderLabelClass} data-setting-search-target={t('Mirror Effect')}>{t('Mirror Effect')}</span>
                   <div className="ml-auto flex items-center">
-                    {onSaveAsDefault && !groupData.mirrorEnabled && <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg></button>}
+                    {onSaveAsDefault && <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg></button>}
                     <Toggle
                       label={groupData.mirrorEnabled ? t('ON') : t('OFF')}
                       checked={groupData.mirrorEnabled}
@@ -3190,7 +3191,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                          <div className={settingsHeaderDotClass}></div>
                          <span className={settingsHeaderLabelClass} data-setting-search-target={t('Oscillation')}>{t('Oscillation')}</span>
                          <div className="ml-auto flex items-center">
-                           {onSaveAsDefault && activeLayer.hubs[selectedHubIndex].oscillationEnabled && <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg></button>}
+                           {onSaveAsDefault && <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg></button>}
                            <Toggle
                              label={activeLayer.hubs[selectedHubIndex].oscillationEnabled ? t('ON') : t('OFF')}
                              checked={activeLayer.hubs[selectedHubIndex].oscillationEnabled}
@@ -3773,7 +3774,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                             {!config.syncAllLayers && <button onClick={() => onUpdate({ syncAllLayers: true })} className="w-4 h-4 rounded hover:bg-rose-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('reset')}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" /></svg></button>}
                         </div>
                       <div className="flex items-center">
-                        {onSaveAsDefault && !config.syncAllLayers && <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg></button>}
+                        {onSaveAsDefault && <button onClick={onSaveAsDefault} className="w-4 h-4 rounded hover:bg-emerald-500 hover:text-white text-slate-500 transition-colors flex items-center justify-center mr-1" title={t('saveDefault') || 'Save as Default'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3h11l3 3v15H5V3z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 3v6h8V3" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 21v-6h8v6" /></svg></button>}
                         <Toggle label={config.syncAllLayers ? t('ON') : t('OFF')} checked={config.syncAllLayers} onChange={(c) => onUpdate({ syncAllLayers: c })} />
                       </div>
                     </div>

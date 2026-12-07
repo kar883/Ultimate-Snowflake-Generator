@@ -57,11 +57,53 @@ test('refresh rebuilds the latest loaded and edited slot configuration', async (
   await expect(slots).toContainText('ON');
   await expect(rows).toHaveCount(1); // Auto regeneration is off.
   await page.getByTitle('Force refresh 3D model').click();
+  const meshStatus = page.getByRole('status').filter({ hasText: 'Generating 3D mesh...' });
+  await expect(meshStatus).toBeVisible();
+  const placement = await meshStatus.evaluate(status => {
+    const toggle = document.querySelector('[data-tutorial="view-3d"]')?.parentElement;
+    const autoRegen = document.querySelector('[data-tutorial="auto-regen"]');
+    if (!toggle || !autoRegen) throw new Error('Preview controls not found');
+    const notification = status.getBoundingClientRect();
+    const toggleRect = toggle.getBoundingClientRect();
+    const autoRect = autoRegen.getBoundingClientRect();
+    return {
+      belowToggle: notification.top >= toggleRect.bottom,
+      aboveAutoRegen: notification.bottom <= autoRect.top,
+      alignedRight: Math.abs(notification.right - toggleRect.right) < 1,
+    };
+  });
+  expect(placement).toEqual({ belowToggle: true, aboveAutoRegen: true, alignedRight: true });
   await settled(page);
   await expect(rows).toHaveCount(3);
 
-  for (const index of [1, 2]) await rows.nth(index).locator('button').first().click();
+  // Loading a slotted preview must not immediately build the unused bridge variant.
+  await page.waitForTimeout(2000);
+  const slottedBridgeVariants = await page.evaluate(async () => {
+    const modulePath = '/src/geometryCache.ts';
+    const { modelCache3D } = await import(/* @vite-ignore */ modulePath);
+    return [...modelCache3D.keys()].filter(key => key.includes('"slotEnabled":true'))
+      .map(key => key.includes('"slotBridgesEnabled":true'));
+  });
+  expect(slottedBridgeVariants).toContain(false);
+  expect(slottedBridgeVariants).not.toContain(true);
+
   const canvas = page.locator('[data-tutorial="preview"] canvas').first();
+  const miniCanvas = page.locator('[data-tutorial="camera-controls"] canvas');
+  const beforeOrbit = await canvas.screenshot();
+  const miniBeforeOrbit = await miniCanvas.screenshot();
+  const bounds = await canvas.boundingBox();
+  if (!bounds) throw new Error('3D preview canvas is not visible');
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width / 2 + 120, bounds.y + bounds.height / 2 + 40, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(500);
+  expect((await canvas.screenshot()).equals(beforeOrbit), 'orbit must update the 3D view').toBe(false);
+  expect((await miniCanvas.screenshot()).equals(miniBeforeOrbit), 'orbit must update the orientation preview').toBe(false);
+  await page.getByTitle('Reset camera').click();
+  await page.waitForTimeout(500);
+
+  for (const index of [1, 2]) await rows.nth(index).locator('button').first().click();
   const slotted = await canvas.screenshot();
   await slots.click();
   await page.getByTitle('Force refresh 3D model').click();
