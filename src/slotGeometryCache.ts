@@ -1,6 +1,14 @@
 import * as THREE from 'three';
+import { BoundedResourceCache, geometryByteSize } from './geometryCache';
 
-const CACHE = new Map<string, THREE.BufferGeometry[]>();
+const CACHE = new BoundedResourceCache<THREE.BufferGeometry[]>(
+  32 * 1024 * 1024,
+  geometries => {
+    const buffers = new Set<ArrayBufferLike>();
+    return geometries.reduce((bytes, geometry) => bytes + geometryByteSize(geometry, buffers), 0);
+  },
+  geometries => geometries.forEach(geometry => geometry.dispose()),
+);
 
 const STATS = {
   hits: 0,
@@ -26,16 +34,12 @@ export function getOrCreateSlotGeometries(key: string, creator: () => THREE.Buff
   const geos = creator();
   const elapsed = performance.now() - start;
   STATS.totalMissTime += elapsed;
-  // store originals (we'll keep them alive for reuse)
+  // Keep independent copies for reuse.
   CACHE.set(key, geos.map(g => g.clone()));
-  // return clones to caller
   return geos.map(g => g.clone());
 }
 
 export function clearSlotCache() {
-  for (const geos of CACHE.values()) {
-    geos.forEach(g => g.dispose());
-  }
   CACHE.clear();
 }
 

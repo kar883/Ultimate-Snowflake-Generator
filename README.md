@@ -76,6 +76,7 @@ Removal affects only the current generated 3D model, not the 2D design or saved 
 
 ## Saving Projects and Defaults
 - Use **Save** and **Load** in the app header to save a design to a project JSON file and reopen it later.
+- Committed design changes are automatically saved as a browser recovery copy. After a reload, choose **Restore** to recover the copy or **Start fresh** to use startup defaults. A new browser session offers the most recent available copy. Edits still in an uncommitted input may not be included. Duplicated tabs may share a recovery copy. Recovery depends on browser storage and may fail if storage is full, disabled, or cleared; it cannot recover changes made before this feature. Keep saving project files as backups.
 - To reuse the current configuration when starting the app, choose **Save Startup Defaults** in **Settings & Shortcuts → Settings**. This is separate from saving a project file. Slot and enabled-plane startup settings can also be saved from their controls.
 - Project files contain design settings and imported artwork data. They do not include your API key.
 
@@ -100,7 +101,7 @@ Removal affects only the current generated 3D model, not the 2D design or saved 
 - Start with simple text and 1 plane to get familiar, then explore more complex features.
 - To add a hanging ring, switch to the 2D view, select the target plane, turn on **Hanging ring**, adjust the diameter slider, and drag the green ring onto the desired arm. The ring position is saved with the plane.
 - Do most of your modeling in the 2D view to keep things fast and turn off "auto regenerate 3D" for faster editing. With auto regeneration off, use the 3D viewer's force-refresh button to rebuild from the latest settings, including slot and plane changes. Exports use the latest settings even if the 3D preview has not been refreshed. Turn auto regeneration back on for real-time updates.
-- Force refresh and project loading clear generated design caches. You can also clear them from **Settings → Settings → Clear design cache**; saved projects, defaults, and fonts are retained.
+- Force refresh and project loading clear generated design caches and release the current Manifold module for garbage collection. You can also do this from **Settings → Settings → Clear design cache**; saved projects, defaults, and fonts are retained. The active preview remains visible and regenerated designs use memory again. Browser and WebAssembly memory may not be returned to the operating system immediately.
 - A mesh-generation indicator appears in either view while the 3D preview is being built, including after loading a project. Complex operations may still briefly block the interface.
 - Keyboard shortcuts can be customized in Settings and are stored in the browser. Shortcuts are disabled while editing inputs or recording shortcuts; browser-reserved shortcuts may not be available.
 - Use **ID Bodies** in the 3D preview to inspect disconnected bodies before exporting for 3D printing. Click an orange body to remove it, or remove all highlighted bodies on visible planes; the body with the largest surface area on each plane is retained. Removals apply to 3D exports for the current generated design, not the 2D design or saved project, and are reset when the model is regenerated. Export stops if a removed body cannot be uniquely matched at the chosen resolution. A connectivity warning does not necessarily mean slots caused the separation.
@@ -115,6 +116,8 @@ Removal affects only the current generated 3D model, not the 2D design or saved 
 - Changing the crystal Random Seed replaces its dimensional and branching settings, including minimum branch width, with a reproducible combination. The secondary-offshoot enable state is retained. The same seed reproduces settings for the same crystal type, which you can then edit. Imperfection (0–50%) controls variation between arms; set it to 0% for identical arms.
 - SVG and DXF are flat outlines; angled three-plane slots and bevels cannot be fully represented by a 2D outline. Inspect the 3D export for the actual mating surfaces.
 - If 3D generation fails, the last successful preview may be out of date. Dismiss the error to keep editing, or use its retry button to rebuild from the current settings. Check the preview and export before printing.
+- Slot-cut and hub edge-profile failures are reported rather than deliberately substituting an uncut plane or flat hub. A generated slot mesh with unresolved coincident or open edges can still be displayed and exported with a warning; inspect and repair it in your slicer before printing. These checks do not replace complete validation of the exported file.
+- Slot generation does not automatically discard tiny disconnected pieces. Use **ID Bodies** to inspect and remove unwanted pieces explicitly.
 
 ## Plane Sync Modes
 - Sync All Planes ON (synchronous mode): text, hub, abstract, image, and crystal pattern changes are applied to all enabled planes together.

@@ -15,6 +15,7 @@
  */
 
 import * as THREE from 'three';
+import { BoundedResourceCache, geometryByteSize } from './geometryCache';
 
 /**
  * Generate a stable hash for layer content
@@ -116,10 +117,15 @@ export function makeSlotCutCacheKey(
  */
 export class ImprovedSlotCutCache {
   // Cache for layer base geometries (before slot cuts)
-  private baseGeometryCache = new Map<string, THREE.BufferGeometry>();
+  private baseGeometryCache = new BoundedResourceCache<THREE.BufferGeometry>(
+    32 * 1024 * 1024, geometryByteSize, geometry => geometry.dispose(),
+  );
   
   // Cache for final slot-cut geometries
-  private slotCutCache = new Map<string, THREE.BufferGeometry>();
+  private slotCutCache = new BoundedResourceCache<THREE.BufferGeometry>(
+    32 * 1024 * 1024, geometryByteSize, geometry => geometry.dispose(),
+  );
+  private generation = 0;
   
   // Stats
   private stats = {
@@ -146,10 +152,11 @@ export class ImprovedSlotCutCache {
     this.stats.baseMisses++;
     console.log(`⚡ Base geometry cache MISS - generating (${this.stats.baseHits} hits, ${this.stats.baseMisses} misses)`);
     
+    const generation = this.generation;
     const geometry = await generator();
     
     // Store in cache
-    this.baseGeometryCache.set(contentHash, geometry.clone());
+    if (generation === this.generation) this.baseGeometryCache.set(contentHash, geometry.clone());
     
     return geometry;
   }
@@ -171,10 +178,11 @@ export class ImprovedSlotCutCache {
     this.stats.cutMisses++;
     console.log(`⚡ Slot cut cache MISS - computing (${this.stats.cutHits} hits, ${this.stats.cutMisses} misses)`);
     
+    const generation = this.generation;
     const geometry = await generator();
     
     // Store in cache
-    this.slotCutCache.set(cacheKey, geometry.clone());
+    if (generation === this.generation) this.slotCutCache.set(cacheKey, geometry.clone());
     
     return geometry;
   }
@@ -183,10 +191,7 @@ export class ImprovedSlotCutCache {
    * Clear all caches
    */
   clear(): void {
-    // Dispose all geometries
-    this.baseGeometryCache.forEach(geo => geo.dispose());
-    this.slotCutCache.forEach(geo => geo.dispose());
-    
+    this.generation++;
     // Clear maps
     this.baseGeometryCache.clear();
     this.slotCutCache.clear();
@@ -244,10 +249,10 @@ export class ImprovedSlotCutCache {
    * Invalidate cache for specific layer
    */
   invalidateLayer(layerContentHash: string): void {
+    this.generation++;
     // Remove base geometry
     const baseGeo = this.baseGeometryCache.get(layerContentHash);
     if (baseGeo) {
-      baseGeo.dispose();
       this.baseGeometryCache.delete(layerContentHash);
     }
     
@@ -255,7 +260,6 @@ export class ImprovedSlotCutCache {
     const keysToRemove: string[] = [];
     this.slotCutCache.forEach((geo, key) => {
       if (key.includes(layerContentHash)) {
-        geo.dispose();
         keysToRemove.push(key);
       }
     });

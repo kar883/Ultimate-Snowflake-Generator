@@ -5,6 +5,168 @@ interface EdgeInfo {
   faces: number[];
 }
 
+export class UnsafeSlotTriangleRepairError extends Error {}
+
+export function repairCollinearTriangles(geometry: THREE.BufferGeometry): {
+  geometry: THREE.BufferGeometry;
+  repairedFaces: number;
+} {
+  const positions = geometry.getAttribute('position');
+  const index = geometry.getIndex();
+  if (!positions || !index) throw new Error('Cannot repair an unindexed slot mesh');
+
+  let indices = new Uint32Array(index.count);
+  for (let i = 0; i < index.count; i++) indices[i] = index.getX(i);
+  const face = (n: number): [number, number, number] => [
+    indices[n * 3], indices[n * 3 + 1], indices[n * 3 + 2],
+  ];
+  const vertex = (n: number) => new THREE.Vector3().fromBufferAttribute(positions, n);
+  const normal = (f: number[]) => {
+    const a = vertex(f[0]);
+    return new THREE.Vector3().crossVectors(vertex(f[1]).sub(a), vertex(f[2]).sub(a));
+  };
+  const hasZeroArea = (f: number[]) => {
+    const [a, b, c] = f;
+    const ux = positions.getX(b) - positions.getX(a);
+    const uy = positions.getY(b) - positions.getY(a);
+    const uz = positions.getZ(b) - positions.getZ(a);
+    const vx = positions.getX(c) - positions.getX(a);
+    const vy = positions.getY(c) - positions.getY(a);
+    const vz = positions.getZ(c) - positions.getZ(a);
+    return uy * vz - uz * vy === 0 && uz * vx - ux * vz === 0 && ux * vy - uy * vx === 0;
+  };
+  const edgeKey = (a: number, b: number) => a < b ? `${a}_${b}` : `${b}_${a}`;
+  const samePosition = (a: number, b: number) =>
+    positions.getX(a) === positions.getX(b)
+    && positions.getY(a) === positions.getY(b)
+    && positions.getZ(a) === positions.getZ(b);
+  const coincidentEdges = new Map<string, [number, number]>();
+  for (let i = 0; i < indices.length; i += 3) {
+    for (let j = 0; j < 3; j++) {
+      const a = indices[i + j];
+      const b = indices[i + (j + 1) % 3];
+      if (a !== b && samePosition(a, b)) coincidentEdges.set(edgeKey(a, b), [a, b]);
+    }
+  }
+  const collapsedVertices = new Map<number, number>();
+  const resolveVertex = (vertexIndex: number) => {
+    while (collapsedVertices.has(vertexIndex)) vertexIndex = collapsedVertices.get(vertexIndex)!;
+    return vertexIndex;
+  };
+  let repairedFaces = 0;
+  for (const [originalA, originalB] of coincidentEdges.values()) {
+    const a = resolveVertex(originalA);
+    const b = resolveVertex(originalB);
+    if (a === b) continue;
+    const neighborsA = new Set<number>();
+    const neighborsB = new Set<number>();
+    let directedEdges = 0;
+    let incidentFaces = 0;
+    for (let i = 0; i < indices.length; i += 3) {
+      const f = [indices[i], indices[i + 1], indices[i + 2]];
+      if (f.includes(a)) f.forEach(v => { if (v !== a) neighborsA.add(v); });
+      if (f.includes(b)) f.forEach(v => { if (v !== b) neighborsB.add(v); });
+      for (let j = 0; j < 3; j++) {
+        if (f[j] === a && f[(j + 1) % 3] === b) { incidentFaces++; directedEdges++; }
+        if (f[j] === b && f[(j + 1) % 3] === a) { incidentFaces++; directedEdges--; }
+      }
+    }
+    const commonNeighbors = [...neighborsA].filter(v => neighborsB.has(v));
+    if (incidentFaces !== 2 || directedEdges !== 0 || commonNeighbors.length !== 2) {
+      throw new UnsafeSlotTriangleRepairError('Cannot safely collapse a coincident slot edge');
+    }
+    const next = new Uint32Array(indices.length);
+    let offset = 0;
+    let removed = 0;
+    for (let i = 0; i < indices.length; i += 3) {
+      const x = indices[i] === b ? a : indices[i];
+      const y = indices[i + 1] === b ? a : indices[i + 1];
+      const z = indices[i + 2] === b ? a : indices[i + 2];
+      if (x === y || y === z || z === x) removed++;
+      else { next[offset++] = x; next[offset++] = y; next[offset++] = z; }
+    }
+    if (removed !== 2) throw new UnsafeSlotTriangleRepairError('Coincident slot edge has unexpected adjacent faces');
+    indices = next.slice(0, offset);
+    collapsedVertices.set(b, a);
+    repairedFaces += removed;
+  }
+  const longestEdge = (f: number[]) => {
+    const points = f.map(vertex);
+    const edges = [[0, 1, 2], [1, 2, 0], [2, 0, 1]];
+    edges.sort((a, b) => points[b[0]].distanceToSquared(points[b[1]]) - points[a[0]].distanceToSquared(points[a[1]]));
+    const [a, b, middle] = edges[0];
+    return { start: f[a], end: f[b], middle: f[middle] };
+  };
+  const degenerateFaces: number[] = [];
+  const edgeFaces = new Map<string, Set<number>>();
+  for (let n = 0; n < indices.length / 3; n++) {
+    const f = face(n);
+    if (!hasZeroArea(f)) continue;
+    degenerateFaces.push(n);
+    const { start, end } = longestEdge(f);
+    edgeFaces.set(edgeKey(start, end), new Set());
+  }
+  if (degenerateFaces.length === 0 && repairedFaces === 0) return { geometry, repairedFaces: 0 };
+
+  const updateEdges = (n: number, f: number[], add: boolean) => {
+    for (let i = 0; i < 3; i++) {
+      const incident = edgeFaces.get(edgeKey(f[i], f[(i + 1) % 3]));
+      if (add) incident?.add(n);
+      else incident?.delete(n);
+    }
+  };
+  for (let n = 0; n < indices.length / 3; n++) updateEdges(n, face(n), true);
+
+  for (const n of degenerateFaces) {
+    const collapsed = face(n);
+    if (!hasZeroArea(collapsed)) continue;
+    const { start, end, middle } = longestEdge(collapsed);
+    const startPoint = vertex(start);
+    const direction = vertex(end).sub(startPoint);
+    const lengthSq = direction.lengthSq();
+    const fraction = vertex(middle).sub(startPoint).dot(direction) / lengthSq;
+    const incident = edgeFaces.get(edgeKey(start, end));
+    if (!lengthSq || fraction <= 0 || fraction >= 1 || !incident || incident.size !== 2 || !incident.has(n)) {
+      throw new UnsafeSlotTriangleRepairError('Cannot safely repair a collinear slot triangle');
+    }
+    const neighborIndex = [...incident].find(i => i !== n);
+    if (neighborIndex === undefined) throw new UnsafeSlotTriangleRepairError('Cannot find adjacent slot triangle');
+    const neighbor = face(neighborIndex);
+    const edge = neighbor.findIndex((v, i) =>
+      (v === start && neighbor[(i + 1) % 3] === end) || (v === end && neighbor[(i + 1) % 3] === start));
+    const collapsedEdge = collapsed.findIndex((v, i) =>
+      v === neighbor[(edge + 1) % 3] && collapsed[(i + 1) % 3] === neighbor[edge]);
+    if (edge < 0 || collapsedEdge < 0) throw new UnsafeSlotTriangleRepairError('Inconsistent slot triangle orientation');
+    const from = neighbor[edge];
+    const to = neighbor[(edge + 1) % 3];
+    const opposite = neighbor[(edge + 2) % 3];
+    const first = [from, middle, opposite];
+    const second = [middle, to, opposite];
+    const neighborNormal = normal(neighbor);
+    if (normal(first).dot(neighborNormal) <= 0 || normal(second).dot(neighborNormal) <= 0) {
+      throw new UnsafeSlotTriangleRepairError('Cannot safely split an adjacent slot triangle');
+    }
+    updateEdges(n, collapsed, false);
+    updateEdges(neighborIndex, neighbor, false);
+    indices.set(first, n * 3);
+    indices.set(second, neighborIndex * 3);
+    updateEdges(n, first, true);
+    updateEdges(neighborIndex, second, true);
+    repairedFaces++;
+  }
+
+  const result = geometry.clone();
+  result.setIndex(new THREE.BufferAttribute(indices, 1));
+  const report = getTopologyReport(result);
+  if (!report.isManifold) {
+    result.dispose();
+    throw new UnsafeSlotTriangleRepairError(`Slot triangle repair produced an open or non-manifold mesh (boundary=${report.boundaryEdges}, nonManifold=${report.nonManifoldEdges})`);
+  }
+  result.computeVertexNormals();
+  result.computeBoundingBox();
+  return { geometry: result, repairedFaces };
+}
+
 function buildEdgeTopology(geometry: THREE.BufferGeometry): Map<string, EdgeInfo> {
   const indices = geometry.index;
   if (!indices) return new Map();
@@ -620,4 +782,29 @@ export function getTopologyReport(geometry: THREE.BufferGeometry): {
     nonManifoldEdges,
     isManifold: boundaryEdges === 0 && nonManifoldEdges === 0
   };
+}
+
+export function getPositionTopologyReport(geometry: THREE.BufferGeometry): ReturnType<typeof getTopologyReport> {
+  const positions = geometry.getAttribute('position');
+  const index = geometry.getIndex();
+  if (!positions || !index) throw new Error('Cannot inspect an unindexed slot mesh');
+  const canonical = new Map<string, number>();
+  const vertexIds = new Uint32Array(positions.count);
+  for (let i = 0; i < positions.count; i++) {
+    const key = `${positions.getX(i)},${positions.getY(i)},${positions.getZ(i)}`;
+    let id = canonical.get(key);
+    if (id === undefined) {
+      id = canonical.size;
+      canonical.set(key, id);
+    }
+    vertexIds[i] = id;
+  }
+  const indices = new Uint32Array(index.count);
+  for (let i = 0; i < index.count; i++) indices[i] = vertexIds[index.getX(i)];
+  const mapped = new THREE.BufferGeometry();
+  mapped.setAttribute('position', positions);
+  mapped.setIndex(new THREE.BufferAttribute(indices, 1));
+  const report = getTopologyReport(mapped);
+  mapped.dispose();
+  return report;
 }

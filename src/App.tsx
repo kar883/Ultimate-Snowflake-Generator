@@ -37,15 +37,14 @@ import {
   createSlotProfileOutline,
   manifoldFilletPrism,
   manifoldProfileCutAndExtrude,
-  manifoldRemoveTinyComponents,
   manifoldSliceGeometry,
   manifoldSubtract,
   manifoldUnionAndExtrudeShapeInstances,
   manifoldUnionGeometries,
   manifoldUnionShapeInstances2D,
-  normalizeManifoldGeometry,
+  releaseManifoldInstance,
 } from './manifoldCSG';
-import { getTopologyReport, surgicalSlotRepair } from './surgicalSlotRepair';
+import { getPositionTopologyReport, getTopologyReport, repairCollinearTriangles, surgicalSlotRepair, UnsafeSlotTriangleRepairError } from './surgicalSlotRepair';
 import { fillSlotHoles } from './slotHoleFiller';
 import { postCSGJob, terminateWorker } from './csgWorkerManager';
 import { useTranslation } from './translations';
@@ -56,9 +55,10 @@ import { createCrystalOutline, createCrystalShape, getLayerCrystals, validateCry
 import { analyzeSlotStrength, sampleSlotStrength, type SlotStrengthWarning } from './utils/slotStrength';
 import { createSlotReinforcement } from './utils/slotReinforcement';
 import { offsetBoldShapes } from './utils/boldShapes';
+import { ignoreRecoveryDraft, readRecoveryStorage } from './utils/recoveryDraft';
 // @ts-ignore
 // import { fillHolesManifold } from './holeFillingRepair'; // Temporarily commented
-import { geometryCache, makeTextKey, makeHubKey, makeAbstractKey, /*makeSlotKey,*/ getOrCreateGeometry, clearGeometryCache, modelCache3D, modelCache2D, hashConfig, /*slotCutCache,*/ makeUnderlineKey } from './geometryCache';
+import { BoundedResourceCache, geometryByteSize, geometryCache, makeTextKey, makeHubKey, makeAbstractKey, /*makeSlotKey,*/ getOrCreateGeometry, clearGeometryCache, modelCache3D, modelCache2D, hashConfig, /*slotCutCache,*/ makeUnderlineKey } from './geometryCache';
 import { clearSlotCache } from './slotGeometryCache';
 import { improvedSlotCutCache } from './improvedSlotCache';
 
@@ -2401,22 +2401,34 @@ const applyWatertightSlotCuts = async (
   }
 
   if (config.manifoldExact) {
-    // Manifold-exact: one boolean on Manifold operands, validated, no worker/repair/fallback.
+    // Keep the actual cut result if its topology cannot be safely repaired.
     try {
       let exactOut = await manifoldSubtract(layerForCut, cutters, {
         baseIsManifold: true,
         strict: true,
         filletRadius: 0,
       });
-      if (config.bevelEnabled && bevelPerSide > 1e-5) {
-        const normalized = normalizeManifoldGeometry(exactOut);
+      let collinearRepair: ReturnType<typeof repairCollinearTriangles>;
+      try {
+        collinearRepair = repairCollinearTriangles(exactOut);
+      } catch (error) {
+        if (!(error instanceof UnsafeSlotTriangleRepairError)) {
+          exactOut.dispose();
+          throw error;
+        }
+        exactOut.userData.slotTopologyWarning = `${layer.name}: ${error.message}.`;
+        return exactOut;
+      }
+      if (collinearRepair.geometry !== exactOut) {
         exactOut.dispose();
-        exactOut = normalized;
+        exactOut = collinearRepair.geometry;
+        exactOut.userData.slotTopologyRepair = 'collinear triangle repair';
       }
 
       let exactFailure = describeTopologyFailure(`${layer.name} manifold-exact slot result`, exactOut);
       if (exactFailure) {
         let repairDetail = exactFailure;
+        let repairMethod: string | null = null;
         const surgicallyRepaired = surgicalSlotRepair(exactOut.clone());
         const surgicalRepairFailure = describeTopologyFailure(
           `${layer.name} surgically repaired manifold-exact slot result`,
@@ -2426,6 +2438,7 @@ const applyWatertightSlotCuts = async (
           exactOut.dispose();
           exactOut = surgicallyRepaired;
           exactFailure = null;
+          repairMethod = 'surgical repair';
         } else {
           repairDetail = surgicalRepairFailure;
           surgicallyRepaired.dispose();
@@ -2452,17 +2465,24 @@ const applyWatertightSlotCuts = async (
             exactOut.dispose();
             exactOut = repaired;
             exactFailure = null;
+            repairMethod = `welding at ${baseWeldTolerance} mm`;
             break;
           }
           repairDetail = repairedFailure;
           repaired.dispose();
         }
         if (exactFailure) {
-          exactOut.userData.slotTopologyWarning = `${exactFailure}; Manifold mesh repair failed: ${repairDetail}`;
-          console.warn(
-            `[slot-csg] ${exactFailure}; keeping the generated mesh for display/export with a slicer-repair warning`
-          );
+          exactOut.userData.slotTopologyWarning = `${exactFailure}; mesh repair failed: ${repairDetail}.`;
+        } else {
+          exactOut.userData.slotTopologyRepair = repairMethod;
         }
+      }
+      const positionTopology = getPositionTopologyReport(exactOut);
+      if (!positionTopology.isManifold) {
+        const detail =
+          `${layer.name} slot result has coincident or open edges ` +
+          `(boundary=${positionTopology.boundaryEdges}, nonManifold=${positionTopology.nonManifoldEdges}).`;
+        exactOut.userData.slotTopologyWarning = [exactOut.userData.slotTopologyWarning, detail].filter(Boolean).join(' ');
       }
       return exactOut;
     } finally {
@@ -2596,34 +2616,34 @@ const applyWatertightSlotCuts = async (
     candidate: THREE_ACTUAL.BufferGeometry,
     label: string
   ): THREE_ACTUAL.BufferGeometry | null => {
-    if (!allowRepair) {
-      return candidate;
-    }
-
     const topologyFailure = describeTopologyFailure(label, candidate);
     if (topologyFailure) {
+      if (!allowRepair) {
+        candidate.dispose();
+        return null;
+      }
       if (logTopologyWarnings) {
         console.warn(`[slot-csg] ${topologyFailure}`);
       }
       if (shouldSkipHeavyTopologyRepair(candidate)) {
         if (logTopologyWarnings) {
-          console.warn(`[slot-csg] ${label} exceeds fast repair budget; preserving slot-cut geometry without surgical repair`);
+          console.warn(`[slot-csg] ${label} exceeds fast repair budget`);
         }
-        candidate.computeVertexNormals();
-        candidate.computeBoundingBox();
-        return candidate;
+        candidate.dispose();
+        return null;
       }
       const repaired = surgicalSlotRepair(candidate);
       const repairedFailure = describeTopologyFailure(`${label} repaired`, repaired);
       if (!repairedFailure) {
-        candidate.dispose();
+        if (repaired !== candidate) candidate.dispose();
+        repaired.userData.slotTopologyRepair = 'surgical repair';
         return repaired;
       }
 
       if (logTopologyWarnings) {
         console.warn(`[slot-csg] ${repairedFailure}`);
       }
-      repaired.dispose();
+      if (repaired !== candidate) repaired.dispose();
       candidate.dispose();
       return null;
     }
@@ -2633,6 +2653,7 @@ const applyWatertightSlotCuts = async (
     return candidate;
   };
 
+  try {
   const shouldUseBakedProfile = ENABLE_BAKED_PROFILE_SLOT_PATH && (options?.useBakedProfile ?? DEFAULT_BAKED_PROFILE_SLOT_ENABLED);
   if (shouldUseBakedProfile) {
     const bakedStart = performance.now();
@@ -2737,7 +2758,8 @@ const applyWatertightSlotCuts = async (
         throw workerErr;
       }
       if (!allowRepair) {
-        return layerGeo;
+        const reason = workerErr instanceof Error ? workerErr.message : String(workerErr);
+        throw new Error(`Slot cut failed for ${layer.name}: ${reason}`);
       }
       workerFailedOpen = true;
       if (allowRepair && logTopologyWarnings) {
@@ -2777,6 +2799,7 @@ const applyWatertightSlotCuts = async (
     const manifoldStart = performance.now();
     const manifoldOut = await manifoldSubtract(layerForCut, cutters, {
       baseIsManifold: options?.baseIsManifold ?? false,
+      strict: true,
       // Post-cut smoothOut/refine can introduce notch artifacts on glyph-heavy meshes.
       // Keep boolean subtraction exact; bevel appearance still comes from base extrusion.
       filletRadius: 0,
@@ -2837,6 +2860,7 @@ const applyWatertightSlotCuts = async (
       }
       throw manifoldErr;
     }
+  }
   } finally {
     cutters.forEach((g) => g.dispose());
     layerForCut.dispose();
@@ -4105,7 +4129,52 @@ const App: React.FC = () => {
   const { cleanup } = useThreeJSCleanup();
   const { handleError } = useErrorHandler();
   const { exportWithProgress } = useExportManager();
-  const { notifications, showNotification } = useUserFeedback();
+  const { notifications, showNotification, removeNotification } = useUserFeedback();
+  const recoveryStorage = useMemo(() => readRecoveryStorage(), []);
+  const [pendingRecovery, setPendingRecovery] = useState(recoveryStorage.draft);
+  const recoveryReadyRef = useRef(!recoveryStorage.draft);
+  const recoveryConfigRef = useRef(config);
+  recoveryConfigRef.current = config;
+  const lastRecoverySnapshotRef = useRef(JSON.stringify(initialState));
+  const recoveryFailureRef = useRef(false);
+  const persistRecovery = useCallback((snapshot: SnowflakeConfig) => {
+    if (!recoveryReadyRef.current || !recoveryStorage.key) return;
+    try {
+      const serialized = JSON.stringify(snapshot);
+      if (serialized === lastRecoverySnapshotRef.current) return;
+      window.localStorage.setItem(recoveryStorage.key, JSON.stringify({
+        savedAt: Date.now(),
+        config: snapshot,
+      }));
+      lastRecoverySnapshotRef.current = serialized;
+      recoveryFailureRef.current = false;
+    } catch (error) {
+      console.error('Unable to save recovery copy:', error);
+      if (!recoveryFailureRef.current) {
+        recoveryFailureRef.current = true;
+        showNotification('Could not save a recovery copy. Save your project to a file to avoid losing changes.', 'warning', 0);
+      }
+    }
+  }, [recoveryStorage.key, showNotification]);
+  useEffect(() => {
+    if (recoveryStorage.error) showNotification(recoveryStorage.error, 'warning', 0);
+  }, [recoveryStorage.error, showNotification]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => persistRecovery(config), 250);
+    return () => window.clearTimeout(timer);
+  }, [config, pendingRecovery, persistRecovery]);
+  useEffect(() => {
+    const flush = () => persistRecovery(recoveryConfigRef.current);
+    const onVisibilityChange = () => { if (document.visibilityState === 'hidden') flush(); };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [persistRecovery]);
   const recordRemovedBodies = useCallback((bodies: RemovedBody[], configKey: string): boolean => {
     if (JSON.stringify(config) !== configKey) {
       showNotification('The 3D preview is out of date. Refresh it before removing bodies.', 'error', 8000);
@@ -4137,19 +4206,19 @@ const App: React.FC = () => {
       timer.current = null;
     }
   }, []);
-  const slotCutResultCacheRef = useRef<Map<string, THREE_ACTUAL.BufferGeometry>>(new Map());
+  const slotCutResultCacheRef = useRef(new BoundedResourceCache<THREE_ACTUAL.BufferGeometry>(
+    96 * 1024 * 1024, geometryByteSize, geometry => geometry.dispose(), MAX_SLOT_CUT_CACHE_ENTRIES,
+  ));
+  const slotCutCacheGenerationRef = useRef(0);
   const slotCutInFlightRef = useRef<Map<string, Promise<THREE_ACTUAL.BufferGeometry>>>(new Map());
   const slotCutAbortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const slotCutIsPreviewRef = useRef<Map<string, boolean>>(new Map());
-  const slotTopologyWarningsRef = useRef(new Set<string>());
   const tiltLayerSnapshotRef = useRef<LayerConfig | null>(null);
   const tiltAutoManagedRef = useRef(false);
   const [isComputingSlots, setIsComputingSlots] = useState(false);
 
   const clearSlotCutResultCache = useCallback(() => {
-    for (const geo of slotCutResultCacheRef.current.values()) {
-      geo.dispose();
-    }
+    slotCutCacheGenerationRef.current += 1;
     slotCutResultCacheRef.current.clear();
   }, []);
 
@@ -4183,6 +4252,7 @@ const App: React.FC = () => {
     clearSlotCache();
     improvedSlotCutCache.clear();
     hubFilletInfoCache.clear();
+    releaseManifoldInstance();
   }, [clearSlotCutResultCache]);
 
   // Escape key handler to stop ongoing computation Ã¢â‚¬â€ placed after cancelAllSlotCuts is declared
@@ -4419,6 +4489,7 @@ const App: React.FC = () => {
 
     let inflight = slotCutInFlightRef.current.get(key);
     if (!inflight) {
+      const cacheGeneration = slotCutCacheGenerationRef.current;
       const abortController = new AbortController();
       slotCutAbortControllersRef.current.set(key, abortController);
       slotCutIsPreviewRef.current.set(key, isPreview);
@@ -4432,20 +4503,12 @@ const App: React.FC = () => {
             throw new DOMException('Slot cut was cancelled', 'AbortError');
           }
 
+          if (cacheGeneration !== slotCutCacheGenerationRef.current) return produced;
+
           const existing = slotCutResultCacheRef.current.get(key);
           if (existing) {
             produced.dispose();
             return existing;
-          }
-
-          if (slotCutResultCacheRef.current.size >= MAX_SLOT_CUT_CACHE_ENTRIES) {
-            const oldestKey = slotCutResultCacheRef.current.keys().next().value;
-            if (oldestKey) {
-              const oldestGeo = slotCutResultCacheRef.current.get(oldestKey);
-              oldestGeo?.dispose();
-              slotCutResultCacheRef.current.delete(oldestKey);
-              slotCutAbortControllersRef.current.delete(oldestKey);
-            }
           }
 
           slotCutResultCacheRef.current.set(key, produced);
@@ -5231,6 +5294,7 @@ const App: React.FC = () => {
       : slotContextLayers;
 
     if (layersToGenerate.length === 0) {
+      ensureNotStopped();
       onProgress(1);
       modelCache3D.set(meshKey, group);
       return group;
@@ -5244,9 +5308,11 @@ const App: React.FC = () => {
         completedOps++;
         onProgress(Math.min(0.99, completedOps / totalOps));
         await new Promise(r => setTimeout(r, 10));
+        ensureNotStopped();
     };
     const yieldGeneration = async () => {
       await new Promise<void>(resolve => setTimeout(resolve, 0));
+      ensureNotStopped();
     };
 
     const buildLayerSyncSignature = (layer: LayerConfig): string => JSON.stringify({
@@ -5739,7 +5805,7 @@ const App: React.FC = () => {
                config.globalStrokeWeight
              ) + `::fillet2::${config.bevelType}::${config.bevelSegments}::${curveSeg}`;
              let geo: THREE_ACTUAL.BufferGeometry;
-             if (geometryCache.hubs.has(hubKey)) {
+             if (geometryCache.hubs.has(hubKey) && hubFilletInfoCache.has(hubKey)) {
                geo = geometryCache.hubs.get(hubKey)!.clone();
              } else {
                let info: { applied: number; by: 'depth' | 'wall' | null } = { applied: 0, by: null };
@@ -5755,10 +5821,18 @@ const App: React.FC = () => {
                  geo = result.geometry;
                  info = { applied: result.appliedBevel, by: result.limitedBy };
                } catch (filletErr) {
-                 console.warn('Hub fillet failed; using flat extrusion', filletErr);
-                 geo = new THREE_ACTUAL.ExtrudeGeometry(shape, { depth: effectiveDepth, bevelEnabled: false, curveSegments: curveSeg });
+                 const reason = filletErr instanceof Error ? filletErr.message : String(filletErr);
+                 throw new Error(`Could not create the edge profile for ${layer.name}: ${reason}`);
+               }
+               if (runSeq !== emergencyStopSeqRef.current) {
+                 geo.dispose();
+                 ensureNotStopped();
                }
                geometryCache.hubs.set(hubKey, geo.clone());
+               if (hubFilletInfoCache.size >= 128) {
+                 const oldestKey = hubFilletInfoCache.keys().next().value;
+                 if (oldestKey !== undefined) hubFilletInfoCache.delete(oldestKey);
+               }
                hubFilletInfoCache.set(hubKey, info);
              }
              const hubInfo = hubFilletInfoCache.get(hubKey);
@@ -6311,7 +6385,7 @@ const App: React.FC = () => {
                   ...opts,
                   bridgeEdgeProfile,
                   allowRepair: generationMode !== 'preview',
-                  failOnUncut: generationMode === 'export',
+                  failOnUncut: true,
                   logTopologyWarnings: generationMode !== 'preview',
                   useBakedProfile: enabledCrystals.length === 0 && (config.slotBakedProfileEnabled ?? DEFAULT_BAKED_PROFILE_SLOT_ENABLED),
                 },
@@ -6362,26 +6436,22 @@ const App: React.FC = () => {
                 }
               }
               const topologyWarning = cut.userData?.slotTopologyWarning;
-              if (typeof topologyWarning === 'string' && !slotTopologyWarningsRef.current.has(slotCutKey)) {
-                slotTopologyWarningsRef.current.add(slotCutKey);
+              if (typeof topologyWarning === 'string') {
                 showNotification(
-                  `${layer.name} slot geometry is open. It will display and export, but you may need to repair the mesh in your slicer before printing.`,
+                  `${topologyWarning} The slot mesh will display and export; inspect and repair it in your slicer before printing.`,
                   'warning',
-                  10000
+                  15000
                 );
               }
-              let cleanedCut = cut;
-              if (cleanedCut !== sourceGeo && typeof topologyWarning !== 'string') {
-                try {
-                  cleanedCut = await manifoldRemoveTinyComponents(cleanedCut);
-                  if (cleanedCut !== cut) cut.dispose();
-                } catch (cleanupError) {
-                  console.warn(`Could not remove tiny disconnected slot fragments from ${layer.name}`, cleanupError);
-                  cleanedCut = cut;
-                }
+              const topologyRepair = cut.userData?.slotTopologyRepair;
+              if (typeof topologyRepair === 'string') {
+                showNotification(`${layer.name} slot geometry required ${topologyRepair}. Check the repaired result before printing.`, 'warning', 10000);
+              }
+              if (typeof topologyWarning === 'string' || typeof topologyRepair === 'string') {
+                await new Promise<void>(resolve => setTimeout(resolve, 0));
               }
               // Cache owns this geometry instance; clone if cut path returns source directly.
-              return cleanedCut === sourceGeo ? sourceGeo.clone() : cleanedCut;
+              return cut === sourceGeo ? sourceGeo.clone() : cut;
             });
           };
 
@@ -6431,8 +6501,9 @@ const App: React.FC = () => {
                 preferWorker: true,
               });
             } catch (previewCutErr) {
-              console.warn(`Interactive slot preview cut failed for ${layer.name}; keeping uncut geometry`, previewCutErr);
-              cutSourceGeo = mergedLayerGeo;
+              if (previewCutErr instanceof DOMException && previewCutErr.name === 'AbortError') throw previewCutErr;
+              const reason = previewCutErr instanceof Error ? previewCutErr.message : String(previewCutErr);
+              throw new Error(`Could not cut slots for ${layer.name}: ${reason}`);
             } finally {
               if (previewSourceGeo !== mergedLayerGeo) {
                 previewSourceGeo.dispose();
@@ -6453,11 +6524,12 @@ const App: React.FC = () => {
           // Manifold on very dense text meshes can OOM and stall the UI.
           const preferWorkerPreviewCut = enabledCrystals.length === 0 && !config.manifoldExact && (interactiveSlotPreview || forceWorkerSlotCut);
           const hasSharpStarHub = layer.hubs.some((hub) => hub.enabled && hub.shape === 'star');
-          const buildFlat2DUnion = (instances = layerShapeInstances) => {
+          const buildFlat2DUnion = async (instances = layerShapeInstances) => {
             // Curve divisions per Bezier segment and bevel refinement length scale with quality.
             const slotUnionCurveSegments = qualityToUse === 'low' ? 12 : qualityToUse === 'med' ? 16 : 24;
             const minRefineEdgeLength = qualityToUse === 'low' ? 0.8 : qualityToUse === 'med' ? 0.55 : 0.35;
-            return manifoldUnionAndExtrudeShapeInstances(
+            await new Promise<void>(resolve => setTimeout(resolve, 0));
+            const geometry = await manifoldUnionAndExtrudeShapeInstances(
               scaleShapeInstancesInPlane(instances, inPlaneScale),
               effectiveDepth,
               slotUnionCurveSegments,
@@ -6477,6 +6549,8 @@ const App: React.FC = () => {
                 minRefineEdgeLength,
               }
             );
+            await new Promise<void>(resolve => setTimeout(resolve, 0));
+            return geometry;
           };
           try {
             if (config.manifoldExact && layerShapeInstances.length === 0) {
@@ -6589,23 +6663,9 @@ const App: React.FC = () => {
                 preferWorker: preferWorkerPreviewCut,
               });
             } catch (mergedCutErr) {
-              if (crystalForStrength || generationMode === 'export' || generationMode === 'validation') throw mergedCutErr;
-              console.warn(`Manifold slot cut failed for ${layer.name}; keeping uncut geometry`, mergedCutErr);
-              if (enabledCrystals.length > 0 && group.userData.slotStrengthAnalyzed) group.userData.slotStrengthAnalysisFailed = true;
-              // Normalize the fallback geometry so downstream repair (which requires indexed geometry) can work.
-              // Non-indexed geometry (3 unique verts per triangle) makes surgicalSlotRepair a no-op.
-              const fallbackNorm = mergedLayerGeo.clone();
-              if (!fallbackNorm.index) {
-                const count = fallbackNorm.attributes.position.count;
-                const idx = new Uint32Array(count);
-                for (let i = 0; i < count; i++) idx[i] = i;
-                fallbackNorm.setIndex(new THREE_ACTUAL.BufferAttribute(idx, 1));
-              }
-              const fallbackWelded = BufferGeometryUtils.mergeVertices(fallbackNorm, 1e-4) as THREE_ACTUAL.BufferGeometry;
-              if (fallbackWelded !== fallbackNorm) fallbackNorm.dispose();
-              fallbackWelded.computeVertexNormals();
-              fallbackWelded.computeBoundingBox();
-              cutLayerGeo = fallbackWelded;
+              if (mergedCutErr instanceof DOMException && mergedCutErr.name === 'AbortError') throw mergedCutErr;
+              const reason = mergedCutErr instanceof Error ? mergedCutErr.message : String(mergedCutErr);
+              throw new Error(`Could not cut slots for ${layer.name}: ${reason}`);
             }
           }
 
@@ -6627,6 +6687,7 @@ const App: React.FC = () => {
           crystalForStrength?.dispose();
         }
 
+        const slotTopologyWarning = cutSourceGeo.userData?.slotTopologyWarning;
         const layerMaterialThickness = config.extrusionDepth;
         const sourceBounds = cutSourceGeo.boundingBox ?? (() => {
           cutSourceGeo.computeBoundingBox();
@@ -6735,6 +6796,7 @@ const App: React.FC = () => {
           syncedTemplateGeo = cutSourceGeo.clone();
         }
 
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
         let finalGeo = applyLayerDisplayTransform(
           cutSourceGeo,
           effectiveRotationX,
@@ -6784,15 +6846,18 @@ const App: React.FC = () => {
 
         cutSourceGeo.dispose();
 
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
         if (config.slotEnabled && enabledCrystals.length > 0 && (generationMode === 'preview' || generationMode === 'refresh')) {
           const creased = BufferGeometryUtils.toCreasedNormals(finalGeo, Math.PI / 3) as THREE_ACTUAL.BufferGeometry;
           finalGeo.dispose();
           finalGeo = creased;
         }
 
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
         if (finalGeo && finalGeo.attributes && finalGeo.attributes.position && finalGeo.attributes.position.count > 0) {
           const mesh = new THREE_ACTUAL.Mesh(finalGeo);
           mesh.userData.layerId = layer.id;
+          if (typeof slotTopologyWarning === 'string') mesh.userData.slotTopologyWarning = slotTopologyWarning;
           mesh.name = layer.name;
           group.add(mesh);
         }
@@ -6855,6 +6920,7 @@ const App: React.FC = () => {
       }
       }
 
+    ensureNotStopped();
     onProgress(1);
 
     // Cache the result before returning
@@ -7471,6 +7537,23 @@ const App: React.FC = () => {
     return total;
   }, []);
 
+  const warnAboutSlotTopology = (group: THREE_ACTUAL.Group, layerIds?: string[]) => {
+    const warnings: string[] = [];
+    group.traverse((child) => {
+      if (!(child instanceof THREE_ACTUAL.Mesh)) return;
+      if (layerIds && !layerIds.includes(child.userData.layerId)) return;
+      const warning = child.userData.slotTopologyWarning;
+      if (typeof warning === 'string') warnings.push(warning);
+    });
+    if (warnings.length > 0) {
+      showNotification(
+        `${warnings.join(' ')} The exported slot mesh may need repair in your slicer before printing.`,
+        'warning',
+        15000
+      );
+    }
+  };
+
   const handleExportSTL = async (quality?: DesignQuality) => {
     if (identifyBodiesMode && anyFloatingBodies) {
       const confirmExport = window.confirm(
@@ -7490,6 +7573,7 @@ const App: React.FC = () => {
 
         await yieldToMainThread();
       const group = await applyBodyRemovalsToExport(previewGroup || await generateMesh(() => {}, qualityToUse, config, fallbackMode));
+      warnAboutSlotTopology(group);
 
         await yieldToMainThread();
         logPreExportTopology(group, 'combined-stl');
@@ -7529,6 +7613,7 @@ const App: React.FC = () => {
 
       await yieldToMainThread();
       const group = await applyBodyRemovalsToExport(previewGroup || await generateMesh(() => {}, qualityToUse, config, fallbackMode));
+      warnAboutSlotTopology(group);
 
       await yieldToMainThread();
       logPreExportTopology(group, 'combined-3mf');
@@ -7568,6 +7653,7 @@ const App: React.FC = () => {
 
         await yieldToMainThread();
       const group = await applyBodyRemovalsToExport(previewGroup || await generateMesh(() => {}, qualityToUse, config, fallbackMode, { targetLayerIds: [layer.id] }));
+        warnAboutSlotTopology(group, [layer.id]);
         const mesh = group.children.find(c => c instanceof THREE_ACTUAL.Mesh && c.userData.layerId === layer.id) as THREE_ACTUAL.Mesh | undefined;
         if (!mesh) {
           throw new Error(`Generated export mesh not found for layer "${layer.name}"`);
@@ -7610,6 +7696,7 @@ const App: React.FC = () => {
 
       await yieldToMainThread();
       const group = await applyBodyRemovalsToExport(previewGroup || await generateMesh(() => {}, qualityToUse, config, fallbackMode, { targetLayerIds: [layer.id] }));
+      warnAboutSlotTopology(group, [layer.id]);
       const mesh = group.children.find(c => c instanceof THREE_ACTUAL.Mesh && c.userData.layerId === layer.id) as THREE_ACTUAL.Mesh | undefined;
       if (!mesh) {
         throw new Error(`Generated export mesh not found for layer "${layer.name}"`);
@@ -7639,6 +7726,7 @@ const App: React.FC = () => {
         const fallbackMode: MeshGenerationMode = (config.slotEnabled || qualityToUse !== rendered3DConfig.quality) ? 'export' : 'preview';
           await yieldToMainThread();
         const group = await applyBodyRemovalsToExport(previewGroup || await generateMesh(() => {}, qualityToUse, config, fallbackMode));
+        warnAboutSlotTopology(group);
           const zip = new JSZip();
 
             if (identifyBodiesMode) {
@@ -7710,6 +7798,7 @@ const App: React.FC = () => {
       await yieldToMainThread();
       const targetLayerIds = selectedLayers.map(({ layer }) => layer.id);
       const group = await applyBodyRemovalsToExport(previewGroup || await generateMesh(() => {}, qualityToUse, config, fallbackMode, { targetLayerIds }));
+      warnAboutSlotTopology(group, targetLayerIds);
       const exporter = new STLExporter();
       let totalTriangles = 0;
       let totalBytes = 0;
@@ -7769,6 +7858,7 @@ const App: React.FC = () => {
       await yieldToMainThread();
       const targetLayerIds = selectedLayers.map(({ layer }) => layer.id);
       const group = await applyBodyRemovalsToExport(previewGroup || await generateMesh(() => {}, qualityToUse, config, fallbackMode, { targetLayerIds }));
+      warnAboutSlotTopology(group, targetLayerIds);
       const exporter = new ThreeMFExporter();
       const enabledLayers = config.layers.filter((layer) => layer.enabled);
       const selectedPlanes = selectedLayers.map(({ layer }) => {
@@ -8212,6 +8302,42 @@ const App: React.FC = () => {
       
       showNotification('All settings have been reset to defaults!', 'success');
     }
+  };
+
+  const handleRecoveryChoice = (restore: boolean) => {
+    if (!pendingRecovery) return;
+    if (restore) {
+      emergencyStopAllProcessing();
+      cancelPending3DUpdates();
+      clearDesignCaches();
+      exportRunSeqRef.current += 1;
+      setExportLoading(false);
+      setExportLoadingKey(null);
+      tiltAutoManagedRef.current = false;
+      tiltLayerSnapshotRef.current = null;
+      recoveryConfigRef.current = pendingRecovery.config;
+      setConfig(pendingRecovery.config);
+      setConfig3D(pendingRecovery.config);
+      setRendered3DIfChanged(pendingRecovery.config);
+      setForceRefresh3DToken((prev) => prev + 1);
+      setHistory([pendingRecovery.config]);
+      setHistoryIndex(0);
+      recoveryReadyRef.current = true;
+      persistRecovery(pendingRecovery.config);
+    } else {
+      try {
+        ignoreRecoveryDraft(pendingRecovery);
+        if (pendingRecovery.key === recoveryStorage.key
+          && window.localStorage.getItem(pendingRecovery.key) === pendingRecovery.raw) {
+          window.localStorage.removeItem(pendingRecovery.key);
+        }
+      } catch (error) {
+        console.error('Unable to dismiss recovery copy:', error);
+        showNotification('Could not update recovery storage. The recovery copy may appear again.', 'warning', 0);
+      }
+      recoveryReadyRef.current = true;
+    }
+    setPendingRecovery(null);
   };
 
   const handleFileLoad = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -9408,6 +9534,31 @@ const App: React.FC = () => {
               onShowSettingsTab={handleTutorialSettingsTab}
             />
 
+            {pendingRecovery && (
+              <div className="fixed inset-0 z-[11000] flex items-center justify-center bg-black/70 p-4">
+                <section
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="recovery-title"
+                  aria-describedby="recovery-description"
+                  className="w-full max-w-md rounded-2xl border border-sky-400/30 bg-slate-900 p-5 text-white shadow-2xl"
+                >
+                  <h2 id="recovery-title" className="text-sm font-black uppercase tracking-wide">{t('recoveryTitle')}</h2>
+                  <p id="recovery-description" className="mt-3 text-xs leading-relaxed text-slate-300">
+                    {t('recoveryDescription')} <strong>{pendingRecovery.config.projectName}</strong>
+                  </p>
+                  <div className="mt-5 flex justify-end gap-2">
+                    <button type="button" onClick={() => handleRecoveryChoice(false)} className="rounded-lg px-3 py-2 text-xs font-bold text-slate-300 hover:bg-white/10">
+                      {t('recoveryStartFresh')}
+                    </button>
+                    <button type="button" autoFocus onClick={() => handleRecoveryChoice(true)} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-black text-white hover:bg-sky-500">
+                      {t('recoveryRestore')}
+                    </button>
+                  </div>
+                </section>
+              </div>
+            )}
+
               <AboutModal
                 isOpen={showAboutModal}
                 onClose={() => setShowAboutModal(false)}
@@ -9418,8 +9569,19 @@ const App: React.FC = () => {
             {/* Notifications */}
             <div className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 pointer-events-none">
                 {notifications.map(n => (
-                    <div key={n.id} className={`pointer-events-auto px-4 py-3 rounded-lg shadow-xl border text-xs font-bold text-white animate-in slide-in-from-right duration-300 ${n.type === 'error' ? 'bg-rose-600 border-rose-500' : (n.type === 'success' ? 'bg-emerald-600 border-emerald-500' : 'bg-slate-800 border-white/10')}`}>
-                        {n.message}
+                    <div key={n.id} className={`flex items-start gap-3 px-4 py-3 rounded-lg shadow-xl border text-xs font-bold text-white animate-in slide-in-from-right duration-300 ${n.type === 'error' ? 'bg-rose-600 border-rose-500' : (n.type === 'success' ? 'bg-emerald-600 border-emerald-500' : 'bg-slate-800 border-white/10')}`}>
+                        <span>{n.message}</span>
+                        {n.type === 'warning' && (
+                          <button
+                            type="button"
+                            onClick={() => removeNotification(n.id)}
+                            aria-label={t('dismissWarning')}
+                            title={t('dismissWarning')}
+                            className="pointer-events-auto shrink-0 text-xl leading-none hover:text-slate-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+                          >
+                            &times;
+                          </button>
+                        )}
                     </div>
                 ))}
             </div>

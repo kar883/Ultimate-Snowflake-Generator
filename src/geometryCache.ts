@@ -1,6 +1,98 @@
 import * as THREE from 'three';
 import type { AbstractConfig } from './types';
 
+export class BoundedResourceCache<T> extends Map<string, T> {
+  private bytes = 0;
+  private sizes = new Map<string, number>();
+
+  constructor(
+    private readonly maxBytes: number,
+    private readonly sizeOf: (value: T) => number,
+    private readonly disposeValue: (value: T) => void,
+    private readonly maxEntries = 128,
+  ) {
+    super();
+  }
+
+  override get(key: string): T | undefined {
+    const value = super.get(key);
+    if (value !== undefined) {
+      super.delete(key);
+      super.set(key, value);
+    }
+    return value;
+  }
+
+  override set(key: string, value: T): this {
+    if (super.get(key) === value) return this;
+    this.delete(key);
+    const bytes = this.sizeOf(value) + key.length * 2;
+    // The caller still owns an oversized value; do not retain or dispose it.
+    if (bytes > this.maxBytes) return this;
+    while (this.size >= this.maxEntries || this.bytes + bytes > this.maxBytes) {
+      const oldest = this.keys().next().value;
+      if (oldest === undefined) break;
+      this.delete(oldest);
+    }
+    this.sizes.set(key, bytes);
+    this.bytes += bytes;
+    return super.set(key, value);
+  }
+
+  override delete(key: string): boolean {
+    const value = super.get(key);
+    if (value === undefined) return false;
+    this.bytes -= this.sizes.get(key) ?? 0;
+    this.sizes.delete(key);
+    super.delete(key);
+    this.disposeValue(value);
+    return true;
+  }
+
+  override clear(): void {
+    for (const key of this.keys()) this.delete(key);
+  }
+}
+
+export function geometryByteSize(geometry: THREE.BufferGeometry, buffers = new Set<ArrayBufferLike>()): number {
+  let bytes = 0;
+  const addAttribute = (attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => {
+    const array = attribute instanceof THREE.InterleavedBufferAttribute ? attribute.data.array : attribute.array;
+    if (!buffers.has(array.buffer)) {
+      buffers.add(array.buffer);
+      bytes += array.buffer.byteLength;
+    }
+  };
+  if (geometry.index) addAttribute(geometry.index);
+  Object.values(geometry.attributes).forEach(addAttribute);
+  Object.values(geometry.morphAttributes).forEach(attributes => {
+    if (Array.isArray(attributes)) attributes.forEach(addAttribute);
+  });
+  return bytes;
+}
+
+function groupByteSize(group: THREE.Group): number {
+  const buffers = new Set<ArrayBufferLike>();
+  let bytes = 0;
+  group.traverse(child => {
+    if (child instanceof THREE.Mesh) bytes += geometryByteSize(child.geometry, buffers);
+  });
+  return bytes;
+}
+
+function disposeGroup(group: THREE.Group): void {
+  group.traverse(child => {
+    if (!(child instanceof THREE.Mesh)) return;
+    child.geometry.dispose();
+    if (Array.isArray(child.material)) child.material.forEach(material => material.dispose());
+    else child.material.dispose();
+  });
+}
+
+const geometryMap = () => new BoundedResourceCache<THREE.BufferGeometry>(
+  32 * 1024 * 1024, geometryByteSize, geometry => geometry.dispose(),
+);
+
 export interface GeometryCache {
   text: Map<string, THREE.BufferGeometry>;
   hubs: Map<string, THREE.BufferGeometry>;
@@ -9,18 +101,22 @@ export interface GeometryCache {
 }
 
 export const geometryCache: GeometryCache = {
-  text: new Map(),
-  hubs: new Map(),
-  slots: new Map(),
-  abstracts: new Map(),
+  text: geometryMap(),
+  hubs: geometryMap(),
+  slots: geometryMap(),
+  abstracts: geometryMap(),
 };
 
 // Model-level caches for complete 2D and 3D models
-export const modelCache3D = new Map<string, THREE.Group>();
-export const modelCache2D = new Map<string, string>(); // SVG string cache
+export const modelCache3D = new BoundedResourceCache<THREE.Group>(
+  128 * 1024 * 1024, groupByteSize, disposeGroup, 8,
+);
+export const modelCache2D = new BoundedResourceCache<string>(
+  16 * 1024 * 1024, svg => svg.length * 2, () => {},
+);
 
 // Cache for pre-computed slot-cut geometries per layer
-export const slotCutCache = new Map<string, THREE.BufferGeometry>();
+export const slotCutCache = geometryMap();
 
 // Simple hash function for config objects
 export function hashConfig(config: any): string {
@@ -128,29 +224,9 @@ export function getOrCreateGeometry(cacheMap: Map<string, THREE.BufferGeometry>,
 // Function to clear all caches
 export function clearGeometryCache() {
   for (const map of Object.values(geometryCache)) {
-    for (const geo of map.values()) {
-      geo.dispose();
-    }
     map.clear();
-  }
-  // Clear model caches
-  for (const group of modelCache3D.values()) {
-    group.traverse((child) => {
-      if (child instanceof THREE.Mesh) {
-        child.geometry.dispose();
-        if (Array.isArray(child.material)) {
-          child.material.forEach(m => m.dispose());
-        } else {
-          child.material.dispose();
-        }
-      }
-    });
   }
   modelCache3D.clear();
   modelCache2D.clear();
-  // Clear slot cut cache
-  for (const geo of slotCutCache.values()) {
-    geo.dispose();
-  }
   slotCutCache.clear();
 }

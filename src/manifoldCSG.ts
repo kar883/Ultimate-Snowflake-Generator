@@ -17,6 +17,7 @@ import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils';
 
 let wasmInstance: any = null;
+let wasmPromise: ReturnType<typeof initializeManifoldModule> | null = null;
 const MANIFOLD_DEBUG = false;
 
 type ManifoldModuleOptions = {
@@ -90,22 +91,38 @@ const createSlotCrossSection = (CrossSection: any, profile: SlotProfile2D): any 
 };
 
 export async function initManifold() {
-  if (!wasmInstance) {
-    if (MANIFOLD_DEBUG) console.log('🔧 Initializing Manifold WASM...');
-    const wasmUrl = new URL(manifoldWasmUrl, document.baseURI).href;
-    const wasmResponse = await fetch(wasmUrl);
-    if (!wasmResponse.ok) {
-      throw new Error(`Failed to load manifold.wasm (${wasmResponse.status}) from ${wasmUrl}`);
-    }
+  if (wasmInstance) return wasmInstance;
+  if (!wasmPromise) {
+    const pending = (async () => {
+      if (MANIFOLD_DEBUG) console.log('🔧 Initializing Manifold WASM...');
+      const wasmUrl = new URL(manifoldWasmUrl, document.baseURI).href;
+      const wasmResponse = await fetch(wasmUrl);
+      if (!wasmResponse.ok) {
+        throw new Error(`Failed to load manifold.wasm (${wasmResponse.status}) from ${wasmUrl}`);
+      }
 
-    // Emscripten can't load file:// wasm on the main thread (packaged Electron), so hand it the bytes.
-    wasmInstance = await initializeManifoldModule({
-      wasmBinary: await wasmResponse.arrayBuffer(),
+      // Emscripten can't load file:// wasm on the main thread (packaged Electron), so hand it the bytes.
+      const instance = await initializeManifoldModule({
+        wasmBinary: await wasmResponse.arrayBuffer(),
+      });
+      instance.setup();
+      if (MANIFOLD_DEBUG) console.log('✅ Manifold ready');
+      return instance;
+    })();
+    wasmPromise = pending;
+    pending.then(instance => {
+      if (wasmPromise === pending) wasmInstance = instance;
+    }, () => {
+      if (wasmPromise === pending) wasmPromise = null;
     });
-    wasmInstance.setup();
-    if (MANIFOLD_DEBUG) console.log('✅ Manifold ready');
   }
-  return wasmInstance;
+  return wasmPromise;
+}
+
+// Existing operations retain their own module reference until they finish.
+export function releaseManifoldInstance() {
+  wasmInstance = null;
+  wasmPromise = null;
 }
 
 export async function manifoldSubtract(

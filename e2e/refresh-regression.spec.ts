@@ -79,7 +79,9 @@ test('refresh rebuilds the latest loaded and edited slot configuration', async (
   // Loading a slotted preview must not immediately build the unused bridge variant.
   await page.waitForTimeout(2000);
   const slottedBridgeVariants = await page.evaluate(async () => {
-    const modulePath = '/src/geometryCache.ts';
+    const modulePath = performance.getEntriesByType('resource')
+      .map(entry => entry.name).find(name => name.includes('/src/geometryCache.ts'));
+    if (!modulePath) throw new Error('Geometry cache module was not loaded');
     const { modelCache3D } = await import(/* @vite-ignore */ modulePath);
     return [...modelCache3D.keys()].filter(key => key.includes('"slotEnabled":true'))
       .map(key => key.includes('"slotBridgesEnabled":true'));
@@ -115,3 +117,143 @@ test('refresh rebuilds the latest loaded and edited slot configuration', async (
   await expect(rows).toHaveCount(3);
   expect(errors).toEqual([]);
 });
+
+test('edge profile failure is reported instead of displaying a flat hub', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  await page.locator('[data-tutorial="tab-global"]').waitFor();
+  await page.route(/manifold\.wasm/, route => route.fulfill({ status: 503, body: 'Unavailable' }));
+  const config = await page.evaluate(async () => {
+    const defaultsPath = '/src/defaults.ts';
+    const { createDefaultConfig, createDefaultHub } = await import(/* @vite-ignore */ defaultsPath);
+    const result: SnowflakeConfig = createDefaultConfig();
+    result.projectName = 'Edge profile failure';
+    result.layers[0].primary.enabled = false;
+    result.layers[0].textGroups?.forEach(group => { group.enabled = false; });
+    result.layers[0].hubs = [{ ...createDefaultHub('test-hub'), enabled: true }];
+    return result;
+  });
+  await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+    name: 'profile-failure.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)),
+  });
+  await page.locator('[data-tutorial="view-3d"]').click();
+  await expect(page.getByRole('alert')).toContainText('Could not create the edge profile for Base Plane', { timeout: 120_000 });
+});
+
+test('slot-cut failure is reported instead of displaying an uncut plane', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  await page.locator('[data-tutorial="tab-global"]').waitFor();
+  await page.route(/manifold\.wasm/, route => route.fulfill({ status: 503, body: 'Unavailable' }));
+  const config = await page.evaluate(async () => {
+    const defaultsPath = '/src/defaults.ts';
+    const { createDefaultConfig, createDefaultAbstract } = await import(/* @vite-ignore */ defaultsPath);
+    const result: SnowflakeConfig = createDefaultConfig();
+    result.projectName = 'Slot failure';
+    result.slotEnabled = true;
+    result.slotMode = '2-plane';
+    result.layers[1].enabled = true;
+    result.layers.forEach((layer, index) => {
+      layer.primary.enabled = false;
+      layer.textGroups?.forEach(group => { group.enabled = false; });
+      layer.abstracts = [{ ...createDefaultAbstract(`test-${index}`, 'line'), enabled: true }];
+    });
+    return result;
+  });
+  await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+    name: 'slot-failure.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)),
+  });
+  await page.locator('[data-tutorial="view-3d"]').click();
+  await expect(page.getByRole('alert')).toContainText('Could not cut slots for Base Plane', { timeout: 120_000 });
+});
+
+for (const failure of ['coincident edges', 'unsafe triangle repair'] as const) {
+test(`a generated slot mesh with ${failure} displays and can be exported with a warning`, async ({ page }) => {
+  await page.route(/\/src\/manifoldCSG\.ts(?:\?.*)?$/, async route => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const marker = 'export async function manifoldUnionAndExtrudeShapeInstances(instances, extrusionDepth, curveSegments = 24, options) {';
+    if (!source.includes(marker)) throw new Error('Could not delay the next generation stage');
+    await route.fulfill({
+      response,
+      body: source.replace(marker, `${marker}
+        window.__testUnionCalls = (window.__testUnionCalls || 0) + 1;
+        if (window.__testUnionCalls === 2) await new Promise(resolve => setTimeout(resolve, 3000));
+      `),
+    });
+  });
+  await page.route(/\/src\/surgicalSlotRepair\.ts(?:\?.*)?$/, async route => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const marker = failure === 'coincident edges'
+      ? 'export function getPositionTopologyReport(geometry) {'
+      : 'export function repairCollinearTriangles(geometry) {';
+    if (!source.includes(marker)) throw new Error('Could not simulate slot topology defects');
+    const injected = failure === 'coincident edges'
+      ? 'return { vertices: 0, faces: 0, boundaryEdges: 0, interiorEdges: 0, nonManifoldEdges: 1, isManifold: false };'
+      : 'throw new UnsafeSlotTriangleRepairError("Cannot safely repair a collinear slot triangle");';
+    await route.fulfill({
+      response,
+      body: source.replace(marker, `${marker}\n${injected}`),
+    });
+  });
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  await page.locator('[data-tutorial="tab-global"]').waitFor({ timeout: 120_000 });
+  const config = await page.evaluate(async () => {
+    const defaultsPath = '/src/defaults.ts';
+    const { createDefaultConfig, createDefaultHub } = await import(/* @vite-ignore */ defaultsPath);
+    const result: SnowflakeConfig = createDefaultConfig();
+    Object.assign(result, {
+      projectName: 'Topology warning', slotEnabled: true, slotMode: '2-plane',
+      manifoldExact: true, slotBridgesEnabled: false, freeFloatingCheck: false, quality: 'low',
+    });
+    result.layers.forEach((layer, index) => {
+      layer.enabled = index < 2;
+      layer.primary.enabled = false;
+      layer.secondary.enabled = false;
+      layer.secondaryEnabled = false;
+      layer.textGroups?.forEach(group => { group.enabled = false; });
+      layer.abstracts = [];
+      layer.images = [];
+      layer.hubs = [{ ...createDefaultHub(`warning-hub-${index}`), enabled: true }];
+    });
+    return result;
+  });
+  await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+    name: 'topology-warning.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)),
+  });
+  await page.locator('[data-tutorial="view-3d"]').click();
+  const warning = failure === 'coincident edges'
+    ? /Base Plane slot result has coincident or open edges/
+    : /Base Plane: Cannot safely repair a collinear slot triangle/;
+  const baseWarning = page.getByText(warning).first();
+  await expect(baseWarning).toBeVisible({ timeout: 120_000 });
+  const generationStatus = page.getByRole('status').filter({ hasText: 'Generating 3D mesh...' });
+  await expect(generationStatus).toBeVisible();
+  await baseWarning.locator('..').getByRole('button', { name: 'Dismiss warning' }).click();
+  await expect(baseWarning).toBeHidden();
+  await expect(generationStatus).toBeVisible();
+  await expect(page.locator('[data-tutorial="planes-panel"] > div:nth-child(2) > div')).toHaveCount(2, { timeout: 120_000 });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  const crossWarning = page.getByText(failure === 'coincident edges'
+    ? /Cross Plane slot result has coincident or open edges/
+    : /Cross Plane: Cannot safely repair a collinear slot triangle/).first();
+  await expect(crossWarning).toBeVisible();
+
+  await page.locator('[data-tutorial-toggle="export"]').click();
+  const menu = page.locator('[data-tutorial="export-menu"]');
+  await expect(menu).toBeVisible();
+  const base = menu.getByRole('button', { name: /Base Plane/i });
+  if (!/Selected$/i.test(await base.innerText())) await base.click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 120_000 }),
+    menu.getByRole('button', { name: /^Export Selected/i }).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/\.stl$/i);
+  const exportWarning = page.getByText(/exported slot mesh may need repair in your slicer/);
+  await expect(exportWarning).toBeVisible();
+  await exportWarning.locator('..').getByRole('button', { name: 'Dismiss warning' }).click();
+  await expect(exportWarning).toBeHidden();
+});
+}

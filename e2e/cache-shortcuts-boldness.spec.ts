@@ -1,6 +1,59 @@
 import { expect, test } from '@playwright/test';
 import * as THREE from 'three';
 import { offsetBoldShapes } from '../src/utils/boldShapes';
+import { BoundedResourceCache, geometryByteSize, modelCache3D } from '../src/geometryCache';
+import { ImprovedSlotCutCache } from '../src/improvedSlotCache';
+
+test('geometry caches evict least-recently-used entries and dispose cleared models', () => {
+  const disposed: string[] = [];
+  const cache = new BoundedResourceCache<THREE.BufferGeometry>(28, geometryByteSize, geometry => {
+    disposed.push(geometry.name);
+    geometry.dispose();
+  });
+  const geometry = (name: string, count = 3) => {
+    const result = new THREE.BufferGeometry();
+    result.name = name;
+    result.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count), 3));
+    return result;
+  };
+  cache.set('a', geometry('a'));
+  cache.set('b', geometry('b'));
+  cache.get('a');
+  cache.set('c', geometry('c'));
+  expect([...cache.keys()]).toEqual(['a', 'c']);
+  expect(disposed).toEqual(['b']);
+  const large = geometry('large', 9);
+  cache.set('large', large);
+  expect(cache.has('large')).toBe(false);
+  expect(disposed).toEqual(['b']);
+  cache.clear();
+  expect(disposed).toEqual(['b', 'a', 'c']);
+  large.dispose();
+
+  const group = new THREE.Group();
+  const mesh = new THREE.Mesh(geometry('model'), new THREE.MeshBasicMaterial());
+  let geometryDisposed = false;
+  let materialDisposed = false;
+  mesh.geometry.addEventListener('dispose', () => { geometryDisposed = true; });
+  mesh.material.addEventListener('dispose', () => { materialDisposed = true; });
+  group.add(mesh);
+  modelCache3D.set('model', group);
+  modelCache3D.clear();
+  expect(geometryDisposed).toBe(true);
+  expect(materialDisposed).toBe(true);
+});
+
+test('clearing an in-flight slot cache prevents stale results from being retained', async () => {
+  const cache = new ImprovedSlotCutCache();
+  let finish!: (geometry: THREE.BufferGeometry) => void;
+  const pending = cache.getOrCreateBaseGeometry('old', () => new Promise(resolve => { finish = resolve; }));
+  cache.clear();
+  const geometry = new THREE.BoxGeometry();
+  finish(geometry);
+  expect(await pending).toBe(geometry);
+  expect(cache.getStats().sizes.baseGeometries).toBe(0);
+  geometry.dispose();
+});
 
 test('boldness expands the outline and contracts holes without adding an edge profile', () => {
   const shape = new THREE.Shape([
@@ -34,12 +87,14 @@ test('factory values can be saved again after changing defaults', async ({ page 
   await depth.fill('5');
   await saveDepth.click();
   await page.reload();
+  await page.getByRole('dialog', { name: 'Recover previous project?' }).getByRole('button', { name: 'Restore' }).click();
   await page.locator('[data-tutorial="tab-global"]').click();
   await expect(depth).toHaveValue('5');
   await depth.fill('3');
   await expect(saveDepth).toBeVisible();
   await saveDepth.click();
   await page.reload();
+  await page.getByRole('dialog', { name: 'Recover previous project?' }).getByRole('button', { name: 'Restore' }).click();
   await page.locator('[data-tutorial="tab-global"]').click();
   await expect(depth).toHaveValue('3');
 
@@ -51,6 +106,7 @@ test('factory values can be saved again after changing defaults', async ({ page 
   await color.fill('#123456');
   await saveColor.click();
   await page.reload();
+  await page.getByRole('dialog', { name: 'Recover previous project?' }).getByRole('button', { name: 'Restore' }).click();
   await page.locator('[data-tutorial="settings"]').click();
   await modal.getByRole('button', { name: /Appearance/ }).click();
   await expect(color).toHaveValue('#123456');
@@ -59,6 +115,7 @@ test('factory values can be saved again after changing defaults', async ({ page 
   await expect(modal.getByRole('button', { name: 'Reset Measurement Color' })).toHaveCount(0);
   await saveColor.click();
   await page.reload();
+  await page.getByRole('dialog', { name: 'Recover previous project?' }).getByRole('button', { name: 'Restore' }).click();
   await page.locator('[data-tutorial="settings"]').click();
   await modal.getByRole('button', { name: /Appearance/ }).click();
   await expect(color).toHaveValue('#38bdf8');
@@ -99,10 +156,30 @@ test('loading, force refresh, and manual clearing discard cached models', async 
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(Buffer.from(chunk));
   const cache = async (operation: 'set' | 'has') => page.evaluate(async op => {
-    const modulePath = '/src/geometryCache.ts';
-    const { modelCache2D } = await import(/* @vite-ignore */ modulePath);
-    if (op === 'set') modelCache2D.set('test-cache-marker', 'marker');
-    return modelCache2D.has('test-cache-marker');
+    const modulePath = performance.getEntriesByType('resource')
+      .map(entry => entry.name).find(name => name.includes('/src/geometryCache.ts'));
+    if (!modulePath) throw new Error('Geometry cache module was not loaded');
+    const { modelCache2D, geometryCache } = await import(/* @vite-ignore */ modulePath);
+    const manifoldPath = performance.getEntriesByType('resource')
+      .map(entry => entry.name).find(name => name.includes('/src/manifoldCSG.ts'));
+    if (!manifoldPath) throw new Error('Manifold module was not loaded');
+    const { initManifold } = await import(/* @vite-ignore */ manifoldPath);
+    const state = window as Window & { cacheMarkerDisposed?: boolean; oldManifold?: object };
+    if (op === 'set') {
+      const threePath = '/node_modules/three/build/three.module.js';
+      const { BoxGeometry } = await import(/* @vite-ignore */ threePath);
+      const geometry = new BoxGeometry();
+      state.cacheMarkerDisposed = false;
+      geometry.addEventListener('dispose', () => { state.cacheMarkerDisposed = true; });
+      geometryCache.hubs.set('test-cache-marker', geometry);
+      modelCache2D.set('test-cache-marker', 'marker');
+      state.oldManifold = await initManifold();
+    }
+    return {
+      present: modelCache2D.has('test-cache-marker') || geometryCache.hubs.has('test-cache-marker'),
+      disposed: state.cacheMarkerDisposed,
+      manifoldReleased: op === 'has' ? state.oldManifold !== await initManifold() : false,
+    };
   }, operation);
   await cache('set');
   await page.locator('input[type="file"][accept=".json"]').setInputFiles({
@@ -110,15 +187,38 @@ test('loading, force refresh, and manual clearing discard cached models', async 
   });
   await expect(page.getByText('Project loaded successfully!')).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'Generating 3D mesh...' })).toBeVisible();
-  expect(await cache('has')).toBe(false);
+  expect(await cache('has')).toEqual({ present: false, disposed: true, manifoldReleased: true });
   await cache('set');
   await page.locator('[data-tutorial="tab-global"]').click();
   await page.keyboard.press('Control+r');
-  expect(await cache('has')).toBe(false);
+  expect(await cache('has')).toEqual({ present: false, disposed: true, manifoldReleased: true });
   await cache('set');
   await page.locator('[data-tutorial="settings"]').click();
   const modal = page.locator('[data-shortcuts-modal]');
   await modal.locator('[data-tutorial="settings-tab-settings"]').click();
   await modal.getByRole('button', { name: 'Clear design cache' }).click();
-  expect(await cache('has')).toBe(false);
+  expect(await cache('has')).toEqual({ present: false, disposed: true, manifoldReleased: true });
+});
+
+test('Manifold initialization is shared and can be released without reviving an old instance', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const modulePath = performance.getEntriesByType('resource')
+      .map(entry => entry.name).find(name => name.includes('/src/manifoldCSG.ts'));
+    if (!modulePath) throw new Error('Manifold module was not loaded');
+    const { initManifold, releaseManifoldInstance } = await import(/* @vite-ignore */ modulePath);
+    releaseManifoldInstance();
+    const first = initManifold();
+    const shared = initManifold();
+    releaseManifoldInstance();
+    const current = initManifold();
+    const [oldModule, sharedModule, currentModule] = await Promise.all([first, shared, current]);
+    return {
+      shared: oldModule === sharedModule,
+      replaced: oldModule !== currentModule,
+      retained: await initManifold() === currentModule,
+    };
+  });
+  expect(result).toEqual({ shared: true, replaced: true, retained: true });
 });

@@ -3,6 +3,62 @@ import opentype from 'opentype.js';
 import * as fs from 'node:fs';
 import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { getPositionTopologyReport, getTopologyReport, repairCollinearTriangles } from '../src/surgicalSlotRepair';
+
+test('repairs collinear and coincident slot triangles without opening the solid', () => {
+  const tetrahedron = (extra: number[], indices: number[]) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+      0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, ...extra,
+    ], 3));
+    geometry.setIndex(indices);
+    return geometry;
+  };
+  const cases = [
+    { extra: [1, 0, 0], indices: [0, 2, 4, 4, 2, 1, 0, 1, 3, 1, 0, 4, 0, 3, 2, 1, 2, 3], repaired: 1 },
+    { extra: [0, 0, 0], indices: [0, 2, 4, 4, 2, 1, 0, 4, 3, 4, 1, 3, 0, 3, 2, 1, 2, 3], repaired: 2 },
+  ];
+  for (const { extra, indices, repaired } of cases) {
+    const input = tetrahedron(extra, indices);
+    const result = repairCollinearTriangles(input);
+    expect(result.repairedFaces).toBe(repaired);
+    expect(getTopologyReport(result.geometry).isManifold).toBe(true);
+    const position = result.geometry.getAttribute('position');
+    const index = result.geometry.getIndex()!;
+    const vertices = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    for (let i = 0; i < index.count; i += 3) {
+      vertices.forEach((v, j) => v.fromBufferAttribute(position, index.getX(i + j)));
+      const area = vertices[1].clone().sub(vertices[0]).cross(vertices[2].clone().sub(vertices[0]));
+      expect(area.lengthSq()).toBeGreaterThan(0);
+    }
+    expect(Array.from(result.geometry.getAttribute('position').array)).toEqual(Array.from(input.getAttribute('position').array));
+    input.dispose();
+    result.geometry.dispose();
+  }
+});
+
+test('rejects coincident edges without a safely collapsible neighborhood', () => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 1, 0, 0], 3));
+  geometry.setIndex([0, 1, 2]);
+  expect(() => repairCollinearTriangles(geometry)).toThrow('Cannot safely collapse a coincident slot edge');
+  geometry.dispose();
+});
+
+test('detects closed indexed shells that touch along a coincident edge', () => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1,
+    0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0, -1,
+  ], 3));
+  geometry.setIndex([
+    0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3,
+    4, 6, 5, 4, 5, 7, 4, 7, 6, 5, 6, 7,
+  ]);
+  expect(getTopologyReport(geometry).isManifold).toBe(true);
+  expect(getPositionTopologyReport(geometry).nonManifoldEdges).toBe(1);
+  geometry.dispose();
+});
 
 test('midplane slice reflects an angled slot at the requested depth', async ({ page }) => {
   await page.goto('/');

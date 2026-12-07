@@ -1585,7 +1585,6 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
   const disposeMiniObject = useCallback((obj: THREE.Object3D) => {
     obj.traverse(child => {
       if (!(child instanceof THREE.Mesh)) return;
-      child.geometry?.dispose();
       if (Array.isArray(child.material)) {
         child.material.forEach(m => m.dispose());
       } else {
@@ -1610,7 +1609,6 @@ const Snowflake3D: React.FC<Snowflake3DProps> = ({
     const clone = source.clone(true);
     clone.traverse(child => {
       if (!(child instanceof THREE.Mesh)) return;
-      child.geometry = child.geometry.clone();
       const fixedMiniMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
       child.material = fixedMiniMat;
       child.castShadow = false;

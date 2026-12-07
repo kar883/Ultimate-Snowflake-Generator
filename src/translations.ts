@@ -314,6 +314,11 @@ export interface Translations {
   'AI Controls': string;
   'Defaults': string;
   'Generating 3D mesh...': string;
+  dismissWarning: string;
+  recoveryTitle: string;
+  recoveryDescription: string;
+  recoveryStartFresh: string;
+  recoveryRestore: string;
   'Factory Reset': string;
   'Exporting': string;
   'Keyboard Shortcuts': string;
@@ -683,6 +688,11 @@ export const translations: Record<string, Translations> = {
     'AI Controls': 'AI Controls',
     'Defaults': 'Defaults',
     'Generating 3D mesh...': 'Generating 3D mesh...',
+    dismissWarning: 'Dismiss warning',
+    recoveryTitle: 'Recover previous project?',
+    recoveryDescription: 'A recovery copy was found for:',
+    recoveryStartFresh: 'Start fresh',
+    recoveryRestore: 'Restore',
     'Factory Reset': 'Factory Reset',
     'Exporting': 'Exporting...',
     'Keyboard Shortcuts': 'Keyboard Shortcuts',
@@ -1051,6 +1061,11 @@ export const translations: Record<string, Translations> = {
     'AI Controls': 'Controles IA',
     'Defaults': 'Predeterminados',
     'Generating 3D mesh...': 'Generando malla 3D...',
+    dismissWarning: 'Cerrar aviso',
+    recoveryTitle: '¿Recuperar el proyecto anterior?',
+    recoveryDescription: 'Se encontró una copia de recuperación de:',
+    recoveryStartFresh: 'Empezar de nuevo',
+    recoveryRestore: 'Recuperar',
     'Factory Reset': 'Restablecimiento de Fábrica',
     'Exporting': 'Exportando...',
     'Keyboard Shortcuts': 'Atajos de Teclado',
@@ -1419,6 +1434,11 @@ export const translations: Record<string, Translations> = {
     'AI Controls': 'Contrôles IA',
     'Defaults': 'Valeurs par Défaut',
     'Generating 3D mesh...': 'Génération du maillage 3D...',
+    dismissWarning: 'Fermer l’avertissement',
+    recoveryTitle: 'Récupérer le projet précédent ?',
+    recoveryDescription: 'Une copie de récupération a été trouvée pour :',
+    recoveryStartFresh: 'Recommencer',
+    recoveryRestore: 'Récupérer',
     'Factory Reset': 'Réinitialisation Usine',
     'Exporting': 'Exportation...',
     'Keyboard Shortcuts': 'Raccourcis Clavier',
@@ -1787,6 +1807,11 @@ export const translations: Record<string, Translations> = {
     'AI Controls': 'KI-Steuerung',
     'Defaults': 'Standards',
     'Generating 3D mesh...': '3D-Netz wird erzeugt...',
+    dismissWarning: 'Warnung schließen',
+    recoveryTitle: 'Vorheriges Projekt wiederherstellen?',
+    recoveryDescription: 'Eine Wiederherstellungskopie wurde gefunden für:',
+    recoveryStartFresh: 'Neu beginnen',
+    recoveryRestore: 'Wiederherstellen',
     'Factory Reset': 'Werksreset',
     'Exporting': 'Exportiere...',
     'Keyboard Shortcuts': 'Tastaturkürzel',
@@ -2155,6 +2180,11 @@ export const translations: Record<string, Translations> = {
     'AI Controls': 'AI 控制',
     'Defaults': '默认值',
     'Generating 3D mesh...': '正在生成三维网格...',
+    dismissWarning: '关闭警告',
+    recoveryTitle: '恢复上一个项目？',
+    recoveryDescription: '找到恢复副本：',
+    recoveryStartFresh: '重新开始',
+    recoveryRestore: '恢复',
     'Factory Reset': '恢复出厂',
     'Exporting': '导出中...',
     'Keyboard Shortcuts': '键盘快捷键',
@@ -2523,6 +2553,11 @@ export const translations: Record<string, Translations> = {
     'AI Controls': 'AIコントロール',
     'Defaults': 'デフォルト',
     'Generating 3D mesh...': '3Dメッシュを生成中...',
+    dismissWarning: '警告を閉じる',
+    recoveryTitle: '前のプロジェクトを復元しますか？',
+    recoveryDescription: '復元用のコピーが見つかりました：',
+    recoveryStartFresh: '新しく始める',
+    recoveryRestore: '復元',
     'Factory Reset': '工場出荷時リセット',
     'Exporting': 'エクスポート中...',
     'Keyboard Shortcuts': 'キーボードショートカット',
