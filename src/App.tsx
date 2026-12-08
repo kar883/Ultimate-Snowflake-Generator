@@ -55,6 +55,7 @@ import { createCrystalOutline, createCrystalShape, getLayerCrystals, validateCry
 import { analyzeSlotStrength, sampleSlotStrength, type SlotStrengthWarning } from './utils/slotStrength';
 import { createSlotReinforcement } from './utils/slotReinforcement';
 import { offsetBoldShapes } from './utils/boldShapes';
+import { createCappedUnderline } from './utils/underlineGeometry';
 import { ignoreRecoveryDraft, readRecoveryStorage } from './utils/recoveryDraft';
 // @ts-ignore
 // import { fillHolesManifold } from './holeFillingRepair'; // Temporarily commented
@@ -5583,88 +5584,7 @@ const App: React.FC = () => {
                         const shape2 = makeCapsuleShape(botY);
                         underlineShapes.push(shape2);
                     } else {
-                        const y1 = (textGroup.mirrorOffset / 2) + uConf.yOffset;
-                        const y2 = -(textGroup.mirrorOffset / 2) - uConf.yOffset;
-
-                        const actualTopY = Math.max(y1, y2);
-                        const actualBotY = Math.min(y1, y2);
-
-                        const outerTop = actualTopY + halfT;
-                        const innerTop = actualTopY - halfT;
-                        const outerBot = actualBotY - halfT;
-                        const innerBot = actualBotY + halfT;
-
-                        const capOuterX = endX + uConf.capWidth;
-                        const capInnerX = Math.max(endX, endX + uConf.capWidth - (t * 1.5));
-
-                        if (uConf.capType === 'round') {
-                          const cy = (outerTop + outerBot) / 2;
-                          const outerRy = Math.max(0.001, (outerTop - outerBot) / 2);
-                          const innerRy = Math.max(0, (innerTop - innerBot) / 2);
-                          const outerRx = Math.max(0.001, uConf.capWidth);
-                          const innerRx = Math.max(0.001, outerRx - halfT);
-
-                          const ring = new THREE_ACTUAL.Shape();
-                          ring.moveTo(startX, outerTop);
-                          ring.lineTo(endX, outerTop);
-                          ring.absellipse(endX, cy, outerRx, outerRy, Math.PI / 2, -Math.PI / 2, true);
-                          ring.lineTo(startX, outerBot);
-                          ring.closePath();
-
-                          const hole = new THREE_ACTUAL.Path();
-                          hole.moveTo(startX, innerTop);
-                          hole.lineTo(startX, innerBot);
-                          hole.lineTo(endX, innerBot);
-                          if (innerRy > 0.001) {
-                            hole.absellipse(endX, cy, innerRx, innerRy, -Math.PI / 2, Math.PI / 2, false);
-                          } else {
-                            hole.lineTo(endX, innerTop);
-                          }
-                          hole.lineTo(startX, innerTop);
-                          hole.closePath();
-                          ring.holes.push(hole);
-
-                          underlineShapes.push(ring);
-                        } else {
-                             // Keep rounded starts by using two separate bars, then add only the
-                             // mirrored cap connector at the far end.
-                             underlineShapes.push(makeCapsuleShape(actualTopY));
-                             underlineShapes.push(makeCapsuleShape(actualBotY));
-
-                             const capShape = new THREE_ACTUAL.Shape();
-                             capShape.moveTo(endX, outerTop);
-                             if (uConf.capType === 'square') {
-                               capShape.lineTo(capOuterX, outerTop);
-                               capShape.lineTo(capOuterX, outerBot);
-                               capShape.lineTo(endX, outerBot);
-                             } else if (uConf.capType === 'chevron') {
-                               const cy = (outerTop + outerBot) / 2;
-                               capShape.lineTo(capOuterX, cy);
-                               capShape.lineTo(endX, outerBot);
-                             } else {
-                               capShape.lineTo(endX, outerBot);
-                             }
-
-                             capShape.lineTo(endX, innerBot);
-                             if (uConf.capType === 'square') {
-                               if (capInnerX > endX + 0.001) {
-                                capShape.lineTo(capInnerX, innerBot);
-                                capShape.lineTo(capInnerX, innerTop);
-                               }
-                               capShape.lineTo(endX, innerTop);
-                             } else if (uConf.capType === 'chevron') {
-                               const innerTipX = Math.max(endX, endX + uConf.capWidth - (t * 1.5));
-                               const cy = (outerTop + outerBot) / 2;
-                               if (innerTipX > endX + 0.001 && (innerTop > innerBot)) {
-                                capShape.lineTo(innerTipX, cy);
-                               }
-                               capShape.lineTo(endX, innerTop);
-                             } else {
-                               capShape.lineTo(endX, innerTop);
-                             }
-                             capShape.closePath();
-                             underlineShapes.push(capShape);
-                        }
+                        underlineShapes.push(createCappedUnderline(textGroup, halfT, t));
                     }
                 }
             }
@@ -5686,7 +5606,9 @@ const App: React.FC = () => {
                   effectiveDepth,
                   underlineExtrudeSettings.bevelEnabled,
                   underlineExtrudeSettings.bevelSize,
-                  config.globalStrokeWeight || 0
+                  config.globalStrokeWeight || 0,
+                  underlineExtrudeSettings.bevelSegments,
+                  underlineExtrudeSettings.curveSegments
                 ) + (slotUsesBeveledSolids ? '::slotted-depth' : '');
                 underlineGeo = getOrCreateGeometry(geometryCache.text, underlineKey, () => new THREE_ACTUAL.ExtrudeGeometry(underlineShapes, underlineExtrudeSettings));
             }
@@ -6539,6 +6461,7 @@ const App: React.FC = () => {
                 bevelEnabled: config.bevelEnabled && !hasSharpStarHub,
                 bevelSize: config.bevelEnabled && !hasSharpStarHub ? bevelPerSide : 0,
                 bevelThickness: config.bevelEnabled && !hasSharpStarHub ? bevelPerSide : 0,
+                chamfer: config.bevelType === 'chamfer',
                 bevelSegments: config.bevelEnabled && !hasSharpStarHub
                   ? ((interactiveSlotPreview || lowQualitySlotExport) && !config.manifoldExact
                       ? 1

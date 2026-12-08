@@ -1,8 +1,13 @@
 import { expect, test } from '@playwright/test';
 import * as THREE from 'three';
+import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
+import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { offsetBoldShapes } from '../src/utils/boldShapes';
-import { BoundedResourceCache, geometryByteSize, modelCache3D } from '../src/geometryCache';
+import { BoundedResourceCache, geometryByteSize, makeUnderlineKey, modelCache3D } from '../src/geometryCache';
 import { ImprovedSlotCutCache } from '../src/improvedSlotCache';
+import { createDefaultConfig, createDefaultTextGroup } from '../src/defaults';
+import { createCappedUnderline } from '../src/utils/underlineGeometry';
+import { getPositionTopologyReport } from '../src/surgicalSlotRepair';
 
 test('geometry caches evict least-recently-used entries and dispose cleared models', () => {
   const disposed: string[] = [];
@@ -75,6 +80,112 @@ test('boldness expands the outline and contracts holes without adding an edge pr
   const heights = new Set(Array.from(geometry.attributes.position.array).filter((_, i) => i % 3 === 2));
   expect([...heights].sort()).toEqual([0, 3]);
   geometry.dispose();
+});
+
+test('capped underlines form closed solids with adjustable arms and collapsed gaps', () => {
+  const group = createDefaultTextGroup('Test', 0, 20, 10);
+  group.mirrorEnabled = true;
+  group.mirrorOffset = -8.4;
+  group.underline = { ...group.underline, enabled: true, yOffset: 1.5, length: 50, capWidth: 10 };
+  for (const capType of ['round', 'square', 'chevron'] as const) {
+    group.underline.capType = capType;
+    for (const [length, offset] of [[50, 1.5], [0, 1.5], [50, 4.2]] as const) {
+      group.underline.length = length;
+      group.underline.yOffset = offset;
+      for (const bevel of [0, 0.1]) {
+        const shape = createCappedUnderline(group, 0.75 - bevel, 1.5);
+        expect(shape.holes).toHaveLength(0);
+        const bounds = new THREE.Box2().setFromPoints(shape.getPoints(32));
+        expect(bounds.min.x).toBeCloseTo(10, 4);
+        expect(bounds.max.x).toBeCloseTo(10 + length + 10, 4);
+        const geometry = new THREE.ExtrudeGeometry(shape, {
+          depth: 3, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2, curveSegments: 24,
+        });
+        geometry.setIndex(Array.from({ length: geometry.getAttribute('position').count }, (_, index) => index));
+        const report = getPositionTopologyReport(geometry);
+        expect(report.boundaryEdges, `${capType}, length=${length}, offset=${offset}, bevel=${bevel}`).toBe(0);
+        expect(report.nonManifoldEdges, `${capType}, length=${length}, offset=${offset}, bevel=${bevel}`).toBe(0);
+        geometry.dispose();
+      }
+    }
+  }
+});
+
+test('Newton-sized capped underlines retain open arms in serialized STL', () => {
+  const group = createDefaultTextGroup('Newton', 0, 20, 10);
+  group.mirrorEnabled = true;
+  group.mirrorOffset = -8.4;
+  group.underline = { ...group.underline, enabled: true, yOffset: 1.5, length: 50, capWidth: 10 };
+  for (const capType of ['round', 'square', 'chevron'] as const) {
+    group.underline.capType = capType;
+    const shape = createCappedUnderline(group, 1.25, 2.5);
+    const points = shape.getPoints(32);
+    const contains = (x: number, y: number) => {
+      let inside = false;
+      for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+        const a = points[i], b = points[j];
+        if ((a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+      }
+      return inside;
+    };
+    expect(contains(30, 0), capType).toBe(false);
+    expect(contains(30, 2.7), capType).toBe(true);
+    const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 3, bevelEnabled: false, curveSegments: 32 }));
+    const binary = new STLExporter().parse(mesh, { binary: true });
+    const geometry = new STLLoader().parse(binary.buffer);
+    geometry.setIndex(Array.from({ length: geometry.getAttribute('position').count }, (_, index) => index));
+    const report = getPositionTopologyReport(geometry);
+    expect(report.boundaryEdges, capType).toBe(0);
+    expect(report.nonManifoldEdges, capType).toBe(0);
+    mesh.geometry.dispose();
+    geometry.dispose();
+  }
+});
+
+test('underline cache separates changed positioning and extrusion resolution', () => {
+  const group = createDefaultTextGroup('Test', 0, 20, 10);
+  const key = () => makeUnderlineKey('layer', group, 3, true, 0.2, 0, 3, 12);
+  const original = key();
+  group.mirrorOffset = 5;
+  expect(key()).not.toBe(original);
+  group.mirrorOffset = 0;
+  group.textX = 12;
+  expect(key()).not.toBe(original);
+  group.textX = 10;
+  group.mirrorEnabled = true;
+  expect(key()).not.toBe(original);
+  expect(makeUnderlineKey('layer', group, 3, true, 0.2, 0, 1, 24)).not.toBe(key());
+});
+
+test('capped underline preview responds to arm length and cap style', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  const config = createDefaultConfig();
+  config.slotEnabled = false;
+  config.bevelEnabled = false;
+  config.quality = 'low';
+  config.layers.forEach((layer, index) => { layer.enabled = index === 0; });
+  const group = config.layers[0].primary;
+  group.arms = 1;
+  group.text = 'A';
+  group.mirrorEnabled = true;
+  group.mirrorOffset = -8.4;
+  group.underline = { ...group.underline, enabled: true, capType: 'round', yOffset: 1.5, length: 50 };
+  config.layers[0].textGroups = [group];
+  await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+    name: 'underline.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)),
+  });
+  const preview = page.locator('[data-tutorial="preview"]');
+  const round = preview.locator('[data-underline-cap="round"]').first();
+  await expect(round).toBeAttached();
+  const before = await round.getAttribute('d');
+  await page.getByRole('slider', { name: 'Underline Length' }).fill('80');
+  await expect(round).not.toHaveAttribute('d', before!);
+  for (const style of ['Square', 'Chevron', 'Round']) {
+    await page.getByRole('button', { name: style, exact: true }).click();
+    await expect(preview.locator(`[data-underline-cap="${style.toLowerCase()}"]`).first()).toBeAttached();
+    await expect(page.getByRole('slider', { name: 'Underline Length' })).toHaveValue('80');
+  }
 });
 
 test('factory values can be saved again after changing defaults', async ({ page }) => {

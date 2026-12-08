@@ -13,6 +13,7 @@ import { useTranslation } from '../translations';
 import { fontPreloader } from '../utils/fontPreloader';
 import { getAdjustedGlyphPathCommands, makePathFromCommands } from '../utils/textControl';
 import { DeferredNumberInput } from './ControlPanel';
+import { createCappedUnderline } from '../utils/underlineGeometry';
 
 // Helper function to get translated description
 const getDescription = (key: string, t?: (key: string) => string): string => {
@@ -348,6 +349,10 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
       const t = u.thickness + config.globalStrokeWeight;
       const angleStep = 360 / group.arms;
       const instances = [];
+      const cappedPath = group.mirrorEnabled && u.capType !== 'none'
+        ? createCappedUnderline(group, Math.max(0.0001, t / 2), t).getPoints(32)
+          .map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ') + ' Z'
+        : '';
       for (let i = 0; i < group.arms; i++) {
          const angle = i * angleStep + group.rotationOffset;
          if (!group.mirrorEnabled) {
@@ -357,12 +362,7 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
              if (u.capType === 'none') {
                  instances.push(<g key={`u-${i}`} transform={`rotate(${angle})`}><line x1={startX} y1={topY} x2={endX} y2={topY} stroke={color} strokeWidth={t} strokeLinecap="round" /><line x1={startX} y1={botY} x2={endX} y2={botY} stroke={color} strokeWidth={t} strokeLinecap="round" /></g>);
              } else {
-                let d = `M ${startX} ${topY} L ${endX} ${topY}`;
-                if (u.capType === 'square') { const cx = endX + u.capWidth; d += ` L ${cx} ${topY} L ${cx} ${botY} L ${endX} ${botY}`; }
-                else if (u.capType === 'round') { const ry = Math.abs(topY - botY) / 2; const rx = u.capWidth; d += ` A ${rx} ${ry} 0 0 1 ${endX} ${botY}`; }
-                else if (u.capType === 'chevron') { const cx = endX + u.capWidth; d += ` L ${cx} 0 L ${endX} ${botY}`; }
-                d += ` L ${startX} ${botY}`;
-                instances.push(<g key={`u-${i}`} transform={`rotate(${angle})`}><path d={d} fill="none" stroke={color} strokeWidth={t} strokeLinecap="butt" strokeLinejoin="miter" /></g>);
+                instances.push(<g key={`u-${i}`} transform={`rotate(${angle})`}><path data-underline-cap={u.capType} d={cappedPath} fill={color} /></g>);
              }
          }
       }

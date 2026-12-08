@@ -3448,7 +3448,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                         </div>
                       ))}
                       <InfoTooltip label={t('Add Crystal')} description={getDescription('Add Crystal', t)} className="w-full">
-                      <button type="button" className="w-full h-8 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-bold uppercase hover:bg-emerald-500 hover:text-white"
+                      <button type="button" data-tutorial="add-crystal" className="w-full h-8 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-bold uppercase hover:bg-emerald-500 hover:text-white"
                         onClick={() => {
                           const added = { ...createCrystalPreset('fern'), id: `crystal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, secondaryEnabled: false };
                           updateCrystals([...crystals, added], true);

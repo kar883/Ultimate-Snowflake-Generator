@@ -190,10 +190,12 @@ export function makeUnderlineKey(
   extrusionDepth: number,
   bevelEnabled: boolean,
   bevelAmount: number,
-  globalStrokeWeight: number = 0
+  globalStrokeWeight: number = 0,
+  bevelSegments: number = 0,
+  curveSegments: number = 0,
 ): string {
   const underline = textGroup.underline;
-  return `${layerId}::underline::${underline.thickness}_${underline.startXOffset}_${underline.length}_${underline.yOffset}_${underline.capType}_${underline.capWidth}::${extrusionDepth}::${bevelEnabled}::${bevelAmount}::${globalStrokeWeight}`;
+  return `${layerId}::underline::${underline.thickness}_${underline.startXOffset}_${underline.length}_${underline.yOffset}_${underline.capType}_${underline.capWidth}::${textGroup.textX}::${textGroup.mirrorEnabled}::${textGroup.mirrorOffset}::${extrusionDepth}::${bevelEnabled}::${bevelAmount}::${globalStrokeWeight}::${bevelSegments}::${curveSegments}`;
 }
 
 // Helper to generate cache key for hub geometries

@@ -523,6 +523,7 @@ export async function manifoldUnionAndExtrudeShapeInstances(
     bevelSize?: number;
     bevelThickness?: number;
     bevelSegments?: number;
+    chamfer?: boolean;
     /** Slot rectangles to subtract in 2D profile space before extrusion (baked-in approach). */
     slotProfiles?: SlotProfile2D[];
     /** Morphological close radius (mm) removing hairline seams, followed by simplify(). 0/undefined disables. */
@@ -622,24 +623,64 @@ export async function manifoldUnionAndExtrudeShapeInstances(
   }
 
   try {
-    let solid = unionProfile.extrude(Math.max(0.01, extrusionDepth), 0, 0, [1, 1], true);
-
-    // Optional manifold-native edge profiling. This keeps topology closed while
-    // restoring visible bevel when slot bases are built from 2D profile unions.
-    const bevelEnabled = options?.bevelEnabled ?? false;
     const bevelSize = Math.max(0, options?.bevelSize ?? 0);
-    if (bevelEnabled && bevelSize > 1e-5) {
-      const bevelSegments = Math.max(1, options?.bevelSegments ?? 1);
-      const minSharpAngle = bevelSegments === 1 ? 0 : 55;
-      const smoothness = Math.min(0.92, Math.max(0.22, bevelSize / (bevelSize + 0.35)));
-      const targetEdgeLength = Math.max(options?.minRefineEdgeLength ?? 0.35, (bevelSize * 1.45) / bevelSegments);
-
-      const smoothed = solid.smoothOut(minSharpAngle, smoothness);
-      solid.delete?.();
-      solid = smoothed.refineToLength(targetEdgeLength);
-      smoothed.delete?.();
+    if ((options?.bevelEnabled ?? false) && bevelSize > 1e-5 && !unionProfile.isEmpty()) {
+      // Dimension-controlled edge profile: each connected piece gets an exact inward
+      // fillet/chamfer of bevelSize that keeps its outline, so slots cut afterwards
+      // stay sharp and narrow strokes are never widened.
+      const simplified = unionProfile.simplify(Math.max(options?.simplifyEpsilon ?? 0, 0.02));
+      unionProfile.delete?.();
+      unionProfile = simplified;
+      const components: any[] = unionProfile.decompose();
+      const pieces: THREE.BufferGeometry[] = [];
+      try {
+        for (const component of components) {
+          const loops: Array<Array<[number, number]>> = component.toPolygons();
+          if (!loops.length) continue;
+          const area = (loop: Array<[number, number]>) => loop.reduce((sum, p, i) => {
+            const q = loop[(i + 1) % loop.length];
+            return sum + (p[0] * q[1] - q[0] * p[1]) / 2;
+          }, 0);
+          const outerIndex = loops.reduce((best, loop, i) => Math.abs(area(loop)) > Math.abs(area(loops[best])) ? i : best, 0);
+          const toPath = <T extends THREE.Path>(path: T, loop: Array<[number, number]>) => {
+            loop.forEach((p, i) => i === 0 ? path.moveTo(p[0], p[1]) : path.lineTo(p[0], p[1]));
+            path.closePath();
+            return path;
+          };
+          const shape = toPath(new THREE.Shape(), loops[outerIndex]);
+          loops.forEach((loop, i) => { if (i !== outerIndex) shape.holes.push(toPath(new THREE.Path(), loop)); });
+          const { geometry } = await manifoldFilletPrism(
+            shape,
+            Math.max(0.01, extrusionDepth),
+            bevelSize,
+            options?.bevelSegments ?? 1,
+            options?.chamfer ?? false,
+            curveSegments,
+            true,
+            Math.max(3, Math.min(6, options?.bevelSegments ?? 1))
+          );
+          geometry.translate(0, 0, -Math.max(0.01, extrusionDepth) / 2);
+          // Crease-split normals duplicate vertices; downstream CSG expects a welded manifold.
+          const positionOnly = new THREE.BufferGeometry();
+          positionOnly.setAttribute('position', geometry.getAttribute('position'));
+          const welded = BufferGeometryUtils.mergeVertices(positionOnly, 1e-6);
+          positionOnly.dispose();
+          geometry.dispose();
+          pieces.push(welded);
+        }
+        if (!pieces.length) throw new Error('2D manifold union produced no profile');
+        // Components of a CrossSection are disjoint, so the solids can be concatenated.
+        if (pieces.length === 1) return pieces[0];
+        const merged = BufferGeometryUtils.mergeGeometries(pieces, false);
+        if (!merged) throw new Error('Unable to combine filleted profile pieces');
+        return merged;
+      } finally {
+        components.forEach((component) => component.delete?.());
+        if (pieces.length > 1) pieces.forEach((piece) => piece.dispose());
+      }
     }
 
+    const solid = unionProfile.extrude(Math.max(0.01, extrusionDepth), 0, 0, [1, 1], true);
     const finalMesh = solid.getMesh();
     solid.delete?.();
     return meshToBufferGeometry(finalMesh);
@@ -670,7 +711,8 @@ export async function manifoldFilletPrism(
   segments: number,
   chamfer: boolean,
   curveSegments: number,
-  repairCollinearCaps = false
+  repairCollinearCaps = false,
+  maxArcSteps?: number
 ): Promise<FilletPrismResult> {
   const wasm = await initManifold();
   const { CrossSection } = wasm;
@@ -738,7 +780,7 @@ export async function manifoldFilletPrism(
       applied < bevel - 1e-6 ? (applied < depthCap - 1e-6 ? 'wall' : 'depth') : null;
 
     const b = applied;
-    const steps = chamfer ? 1 : Math.max(12, Math.min(segments, 12) * 3);
+    const steps = chamfer ? 1 : (maxArcSteps ?? Math.max(12, Math.min(segments, 12) * 3));
     const rings: Array<[number, number]> = [];
     if (b <= 1e-4) {
       rings.push([0, 0], [0, height]);

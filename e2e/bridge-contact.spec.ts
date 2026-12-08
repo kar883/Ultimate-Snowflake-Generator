@@ -93,6 +93,50 @@ test('midplane slice reflects an angled slot at the requested depth', async ({ p
   expect(result).toEqual({ centerSlot: false, centerEdge: true, lowerEdge: false });
 });
 
+test('slot pre-union does not smooth or widen narrow arms when a fillet is enabled', async ({ page }) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const manifoldPath = '/src/manifoldCSG.ts';
+    const threePath = '/node_modules/three/build/three.module.js';
+    const { manifoldUnionAndExtrudeShapeInstances, manifoldSubtract, manifoldSliceGeometry } = await import(manifoldPath);
+    const THREE = await import(threePath);
+    const shape = new THREE.Shape();
+    shape.moveTo(-25, -1.25);
+    shape.lineTo(25, -1.25);
+    shape.lineTo(25, 1.25);
+    shape.lineTo(-25, 1.25);
+    shape.closePath();
+    const profile = await manifoldUnionAndExtrudeShapeInstances([{ shape }], 3, 12, {
+      bevelEnabled: true, bevelSize: 0.1, bevelThickness: 0.1, bevelSegments: 5, minRefineEdgeLength: 0.8,
+    });
+    const cutter = new THREE.BoxGeometry(3, 10, 5);
+    cutter.translate(-20, 0, 0);
+    const cut = await manifoldSubtract(profile, [cutter], { strict: true, baseIsManifold: true });
+    const inside = (contours: number[][][], x: number, y: number) => contours.reduce((filled, polygon) => {
+      let hit = false;
+      for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+        const [xi, yi] = polygon[i], [xj, yj] = polygon[j];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) hit = !hit;
+      }
+      return filled !== hit;
+    }, false);
+    const slices = await Promise.all([0, 1.4].map(async height => {
+      const contours = await manifoldSliceGeometry(cut, height);
+      return {
+        cut: inside(contours, -20, 0),
+        armInside: inside(contours, 0, 1.24),
+        armOutside: inside(contours, 0, 1.26),
+      };
+    }));
+    [profile, cutter, cut].forEach(geometry => geometry.dispose());
+    return slices;
+  });
+  expect(result).toEqual([
+    { cut: false, armInside: true, armOutside: false },
+    { cut: false, armInside: true, armOutside: false },
+  ]);
+});
+
 test('local reinforcement strengthens surviving slot walls without filling the mating channel', async ({ page }) => {
   await page.goto('/');
   const result = await page.evaluate(async () => {
@@ -347,7 +391,7 @@ test('slotted STL bridges connect characters without extending beyond the mesh',
       return z;
     };
     const topAt = (geometry: THREE.BufferGeometry, x: number, y: number) => surfaceAt(geometry, x, y, true);
-    for (const x of [9.2, 9.3, 9.4]) {
+    for (const x of [9.7, 9.8, 9.9]) {
       expect(topAt(beveledBridge, x, 1.5)).toBeCloseTo(topAt(beveledPlain, x, 1.5)!, 3);
     }
     expect(contains(beveledBridge, 22, 1.5)).toBe(true);
