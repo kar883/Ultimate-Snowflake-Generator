@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { fileURLToPath } from 'node:url'
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -7,6 +8,15 @@ export default defineConfig({
   plugins: [
     react(),
   ],
+
+  resolve: {
+    alias: [
+      {
+        find: /^three\/examples\/jsm\/utils\/BufferGeometryUtils$/,
+        replacement: fileURLToPath(new URL('./src/shims/BufferGeometryUtils.js', import.meta.url))
+      }
+    ]
+  },
   
   worker: {
     format: 'es',
