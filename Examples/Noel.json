@@ -1,0 +1,934 @@
+{
+  "projectName": "Noel",
+  "inPlaneScale": 0.5,
+  "layers": [
+    {
+      "id": "layer-1",
+      "name": "Base Plane",
+      "enabled": true,
+      "rotation3D": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "primary": {
+        "id": "text-6scqhg7e",
+        "enabled": true,
+        "text": "Noel",
+        "fontFamily": "Parisienne",
+        "arms": 6,
+        "textX": 14.1,
+        "letterSpacing": 0,
+        "thickness": 0,
+        "fontSize": 37.69807787560284,
+        "mirrorEnabled": true,
+        "mirrorOffset": -5,
+        "rotationOffset": 0,
+        "charOffsets": [
+          {
+            "x": 3.7,
+            "y": 0
+          },
+          {
+            "x": 0.9,
+            "y": 0
+          },
+          {
+            "x": 0.8,
+            "y": 0
+          },
+          {
+            "x": 0,
+            "y": 0
+          },
+          {
+            "x": -2,
+            "y": 0
+          },
+          {
+            "x": -3,
+            "y": 0
+          },
+          {
+            "x": -3,
+            "y": 0
+          },
+          {
+            "x": -1.4,
+            "y": 0.6
+          }
+        ],
+        "underline": {
+          "enabled": true,
+          "thickness": 1.5,
+          "startXOffset": 4.9,
+          "length": 50,
+          "yOffset": 0.8,
+          "capType": "round",
+          "capWidth": 23
+        }
+      },
+      "secondary": {
+        "id": "text-1795517681272-de4n",
+        "enabled": true,
+        "text": "(",
+        "fontFamily": "Parisienne",
+        "arms": 6,
+        "textX": 1.6,
+        "letterSpacing": 0,
+        "thickness": 1,
+        "fontSize": 15.107574058682836,
+        "mirrorEnabled": true,
+        "mirrorOffset": -4,
+        "rotationOffset": 0,
+        "charOffsets": [
+          {
+            "x": 3.7,
+            "y": 0
+          },
+          {
+            "x": 0.9,
+            "y": 0
+          },
+          {
+            "x": 0.8,
+            "y": 0
+          },
+          {
+            "x": 0,
+            "y": 0
+          },
+          {
+            "x": -2,
+            "y": 0
+          },
+          {
+            "x": -3,
+            "y": 0
+          },
+          {
+            "x": -3,
+            "y": 0
+          },
+          {
+            "x": -1.4,
+            "y": 0.6
+          }
+        ],
+        "underline": {
+          "enabled": false,
+          "thickness": 1.5,
+          "startXOffset": 4,
+          "length": 50,
+          "yOffset": 0.5,
+          "capType": "round",
+          "capWidth": 23
+        }
+      },
+      "secondaryEnabled": true,
+      "textGroups": [
+        {
+          "id": "text-6scqhg7e",
+          "enabled": true,
+          "text": "Noel",
+          "fontFamily": "Parisienne",
+          "arms": 6,
+          "textX": 14.1,
+          "letterSpacing": 0,
+          "thickness": 0,
+          "fontSize": 37.69807787560284,
+          "mirrorEnabled": true,
+          "mirrorOffset": -5,
+          "rotationOffset": 0,
+          "charOffsets": [
+            {
+              "x": 3.7,
+              "y": 0
+            },
+            {
+              "x": 0.9,
+              "y": 0
+            },
+            {
+              "x": 0.8,
+              "y": 0
+            },
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": -2,
+              "y": 0
+            },
+            {
+              "x": -3,
+              "y": 0
+            },
+            {
+              "x": -3,
+              "y": 0
+            },
+            {
+              "x": -1.4,
+              "y": 0.6
+            }
+          ],
+          "underline": {
+            "enabled": true,
+            "thickness": 1.5,
+            "startXOffset": 4.9,
+            "length": 50,
+            "yOffset": 0.8,
+            "capType": "round",
+            "capWidth": 23
+          }
+        },
+        {
+          "id": "text-1795517681272-de4n",
+          "enabled": true,
+          "text": "(",
+          "fontFamily": "Parisienne",
+          "arms": 6,
+          "textX": 1.6,
+          "letterSpacing": 0,
+          "thickness": 1,
+          "fontSize": 15.107574058682836,
+          "mirrorEnabled": true,
+          "mirrorOffset": -4,
+          "rotationOffset": 0,
+          "charOffsets": [
+            {
+              "x": 3.7,
+              "y": 0
+            },
+            {
+              "x": 0.9,
+              "y": 0
+            },
+            {
+              "x": 0.8,
+              "y": 0
+            },
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": -2,
+              "y": 0
+            },
+            {
+              "x": -3,
+              "y": 0
+            },
+            {
+              "x": -3,
+              "y": 0
+            },
+            {
+              "x": -1.4,
+              "y": 0.6
+            }
+          ],
+          "underline": {
+            "enabled": false,
+            "thickness": 1.5,
+            "startXOffset": 4,
+            "length": 50,
+            "yOffset": 0.5,
+            "capType": "round",
+            "capWidth": 23
+          }
+        }
+      ],
+      "abstracts": [],
+      "hubs": [
+        {
+          "id": "hub-1794621061138",
+          "enabled": false,
+          "shape": "star",
+          "sides": 6,
+          "outerRadius": 57.9,
+          "hollow": true,
+          "wallThickness": 20,
+          "starRatio": 0.1,
+          "rotationOffset": 30,
+          "oscillationEnabled": false,
+          "oscillationAmplitude": 5,
+          "oscillationFrequency": 6
+        },
+        {
+          "id": "hub-1794621654438",
+          "enabled": false,
+          "shape": "star",
+          "sides": 6,
+          "outerRadius": 23,
+          "hollow": true,
+          "wallThickness": 3.5,
+          "starRatio": 0.5,
+          "rotationOffset": 0,
+          "oscillationEnabled": false,
+          "oscillationAmplitude": 5,
+          "oscillationFrequency": 6
+        }
+      ],
+      "slotType": "third-back",
+      "slotLengthAdjustment": 0,
+      "slotWidthOffset": 0,
+      "slotCrossTipInLengthAdjustment": 0,
+      "slotTiltExtensionLengthAdjustment": 0,
+      "slotBridgeEnabled": true,
+      "slotBridgeManualWidthEnabled": false,
+      "slotBridgeManualWidth": 6,
+      "slotManualWidthEnabled": false,
+      "slotBridgeCrossMainManualWidthEnabled": false,
+      "slotBridgeCrossMainManualWidth": 6,
+      "slotBridgeCrossTipInManualWidthEnabled": false,
+      "slotBridgeCrossTipInManualWidth": 6,
+      "slotBridgeTiltMainManualWidthEnabled": false,
+      "slotBridgeTiltMainManualWidth": 6,
+      "slotBridgeTiltExtensionManualWidthEnabled": false,
+      "slotBridgeTiltExtensionManualWidth": 6,
+      "slotWidthCrossMainOffsetEnabled": false,
+      "slotWidthCrossMainOffset": 0,
+      "slotWidthCrossTipInOffsetEnabled": false,
+      "slotWidthCrossTipInOffset": 0,
+      "slotWidthTiltMainOffsetEnabled": false,
+      "slotWidthTiltMainOffset": 0,
+      "slotWidthTiltExtensionOffsetEnabled": false,
+      "slotWidthTiltExtensionOffset": 0,
+      "protectMatingClearance": true,
+      "slotBridges": [],
+      "images": [],
+      "hangingRing": {
+        "enabled": true,
+        "x": 48.61426692289881,
+        "y": -0.14511585641088742,
+        "radius": 4,
+        "innerDiameter": 5,
+        "outerDiameter": 11
+      }
+    },
+    {
+      "id": "layer-2",
+      "name": "Cross Plane",
+      "enabled": true,
+      "rotation3D": {
+        "x": 120,
+        "y": 0,
+        "z": 0
+      },
+      "primary": {
+        "id": "text-6scqhg7e",
+        "enabled": true,
+        "text": "Noel",
+        "fontFamily": "Parisienne",
+        "arms": 6,
+        "textX": 14.1,
+        "letterSpacing": 0,
+        "thickness": 0,
+        "fontSize": 37.69807787560284,
+        "mirrorEnabled": true,
+        "mirrorOffset": -5,
+        "rotationOffset": 0,
+        "charOffsets": [
+          {
+            "x": 3.7,
+            "y": 0
+          },
+          {
+            "x": 0.9,
+            "y": 0
+          },
+          {
+            "x": 0.8,
+            "y": 0
+          },
+          {
+            "x": 0,
+            "y": 0
+          },
+          {
+            "x": -2,
+            "y": 0
+          },
+          {
+            "x": -3,
+            "y": 0
+          },
+          {
+            "x": -3,
+            "y": 0
+          },
+          {
+            "x": -1.4,
+            "y": 0.6
+          }
+        ],
+        "underline": {
+          "enabled": true,
+          "thickness": 1.5,
+          "startXOffset": 4.9,
+          "length": 50,
+          "yOffset": 0.8,
+          "capType": "round",
+          "capWidth": 23
+        }
+      },
+      "secondary": {
+        "id": "text-1795517681272-de4n",
+        "enabled": true,
+        "text": "(",
+        "fontFamily": "Parisienne",
+        "arms": 6,
+        "textX": 1.6,
+        "letterSpacing": 0,
+        "thickness": 1,
+        "fontSize": 15.107574058682836,
+        "mirrorEnabled": true,
+        "mirrorOffset": -4,
+        "rotationOffset": 0,
+        "charOffsets": [
+          {
+            "x": 3.7,
+            "y": 0
+          },
+          {
+            "x": 0.9,
+            "y": 0
+          },
+          {
+            "x": 0.8,
+            "y": 0
+          },
+          {
+            "x": 0,
+            "y": 0
+          },
+          {
+            "x": -2,
+            "y": 0
+          },
+          {
+            "x": -3,
+            "y": 0
+          },
+          {
+            "x": -3,
+            "y": 0
+          },
+          {
+            "x": -1.4,
+            "y": 0.6
+          }
+        ],
+        "underline": {
+          "enabled": false,
+          "thickness": 1.5,
+          "startXOffset": 4,
+          "length": 50,
+          "yOffset": 0.5,
+          "capType": "round",
+          "capWidth": 23
+        }
+      },
+      "secondaryEnabled": true,
+      "textGroups": [
+        {
+          "id": "text-6scqhg7e",
+          "enabled": true,
+          "text": "Noel",
+          "fontFamily": "Parisienne",
+          "arms": 6,
+          "textX": 14.1,
+          "letterSpacing": 0,
+          "thickness": 0,
+          "fontSize": 37.69807787560284,
+          "mirrorEnabled": true,
+          "mirrorOffset": -5,
+          "rotationOffset": 0,
+          "charOffsets": [
+            {
+              "x": 3.7,
+              "y": 0
+            },
+            {
+              "x": 0.9,
+              "y": 0
+            },
+            {
+              "x": 0.8,
+              "y": 0
+            },
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": -2,
+              "y": 0
+            },
+            {
+              "x": -3,
+              "y": 0
+            },
+            {
+              "x": -3,
+              "y": 0
+            },
+            {
+              "x": -1.4,
+              "y": 0.6
+            }
+          ],
+          "underline": {
+            "enabled": true,
+            "thickness": 1.5,
+            "startXOffset": 4.9,
+            "length": 50,
+            "yOffset": 0.8,
+            "capType": "round",
+            "capWidth": 23
+          }
+        },
+        {
+          "id": "text-1795517681272-de4n",
+          "enabled": true,
+          "text": "(",
+          "fontFamily": "Parisienne",
+          "arms": 6,
+          "textX": 1.6,
+          "letterSpacing": 0,
+          "thickness": 1,
+          "fontSize": 15.107574058682836,
+          "mirrorEnabled": true,
+          "mirrorOffset": -4,
+          "rotationOffset": 0,
+          "charOffsets": [
+            {
+              "x": 3.7,
+              "y": 0
+            },
+            {
+              "x": 0.9,
+              "y": 0
+            },
+            {
+              "x": 0.8,
+              "y": 0
+            },
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": -2,
+              "y": 0
+            },
+            {
+              "x": -3,
+              "y": 0
+            },
+            {
+              "x": -3,
+              "y": 0
+            },
+            {
+              "x": -1.4,
+              "y": 0.6
+            }
+          ],
+          "underline": {
+            "enabled": false,
+            "thickness": 1.5,
+            "startXOffset": 4,
+            "length": 50,
+            "yOffset": 0.5,
+            "capType": "round",
+            "capWidth": 23
+          }
+        }
+      ],
+      "abstracts": [],
+      "hubs": [
+        {
+          "id": "hub-1794621061138",
+          "enabled": false,
+          "shape": "star",
+          "sides": 6,
+          "outerRadius": 57.9,
+          "hollow": true,
+          "wallThickness": 20,
+          "starRatio": 0.1,
+          "rotationOffset": 30,
+          "oscillationEnabled": false,
+          "oscillationAmplitude": 5,
+          "oscillationFrequency": 6
+        },
+        {
+          "id": "hub-1794621654438",
+          "enabled": false,
+          "shape": "star",
+          "sides": 6,
+          "outerRadius": 23,
+          "hollow": true,
+          "wallThickness": 3.5,
+          "starRatio": 0.5,
+          "rotationOffset": 0,
+          "oscillationEnabled": false,
+          "oscillationAmplitude": 5,
+          "oscillationFrequency": 6
+        }
+      ],
+      "slotType": "third-middle",
+      "slotLengthAdjustment": 0,
+      "slotWidthOffset": 0,
+      "slotCrossTipInLengthAdjustment": 0,
+      "slotTiltExtensionLengthAdjustment": 0,
+      "slotBridgeEnabled": true,
+      "slotBridgeManualWidthEnabled": false,
+      "slotBridgeManualWidth": 6,
+      "slotManualWidthEnabled": false,
+      "slotBridgeCrossMainManualWidthEnabled": false,
+      "slotBridgeCrossMainManualWidth": 6,
+      "slotBridgeCrossTipInManualWidthEnabled": false,
+      "slotBridgeCrossTipInManualWidth": 6,
+      "slotBridgeTiltMainManualWidthEnabled": false,
+      "slotBridgeTiltMainManualWidth": 6,
+      "slotBridgeTiltExtensionManualWidthEnabled": false,
+      "slotBridgeTiltExtensionManualWidth": 6,
+      "slotWidthCrossMainOffsetEnabled": false,
+      "slotWidthCrossMainOffset": 0,
+      "slotWidthCrossTipInOffsetEnabled": false,
+      "slotWidthCrossTipInOffset": 0,
+      "slotWidthTiltMainOffsetEnabled": false,
+      "slotWidthTiltMainOffset": 0,
+      "slotWidthTiltExtensionOffsetEnabled": false,
+      "slotWidthTiltExtensionOffset": 0,
+      "protectMatingClearance": true,
+      "slotBridges": [],
+      "images": []
+    },
+    {
+      "id": "layer-4",
+      "name": "Tilt Plane",
+      "enabled": true,
+      "rotation3D": {
+        "x": 240,
+        "y": 0,
+        "z": 0
+      },
+      "primary": {
+        "id": "text-6scqhg7e",
+        "enabled": true,
+        "text": "Noel",
+        "fontFamily": "Parisienne",
+        "arms": 6,
+        "textX": 14.1,
+        "letterSpacing": 0,
+        "thickness": 0,
+        "fontSize": 37.69807787560284,
+        "mirrorEnabled": true,
+        "mirrorOffset": -5,
+        "rotationOffset": 0,
+        "charOffsets": [
+          {
+            "x": 3.7,
+            "y": 0
+          },
+          {
+            "x": 0.9,
+            "y": 0
+          },
+          {
+            "x": 0.8,
+            "y": 0
+          },
+          {
+            "x": 0,
+            "y": 0
+          },
+          {
+            "x": -2,
+            "y": 0
+          },
+          {
+            "x": -3,
+            "y": 0
+          },
+          {
+            "x": -3,
+            "y": 0
+          },
+          {
+            "x": -1.4,
+            "y": 0.6
+          }
+        ],
+        "underline": {
+          "enabled": true,
+          "thickness": 1.5,
+          "startXOffset": 4.9,
+          "length": 50,
+          "yOffset": 0.8,
+          "capType": "round",
+          "capWidth": 23
+        }
+      },
+      "secondary": {
+        "id": "text-1795517681272-de4n",
+        "enabled": true,
+        "text": "(",
+        "fontFamily": "Parisienne",
+        "arms": 6,
+        "textX": 1.6,
+        "letterSpacing": 0,
+        "thickness": 1,
+        "fontSize": 15.107574058682836,
+        "mirrorEnabled": true,
+        "mirrorOffset": -4,
+        "rotationOffset": 0,
+        "charOffsets": [
+          {
+            "x": 3.7,
+            "y": 0
+          },
+          {
+            "x": 0.9,
+            "y": 0
+          },
+          {
+            "x": 0.8,
+            "y": 0
+          },
+          {
+            "x": 0,
+            "y": 0
+          },
+          {
+            "x": -2,
+            "y": 0
+          },
+          {
+            "x": -3,
+            "y": 0
+          },
+          {
+            "x": -3,
+            "y": 0
+          },
+          {
+            "x": -1.4,
+            "y": 0.6
+          }
+        ],
+        "underline": {
+          "enabled": false,
+          "thickness": 1.5,
+          "startXOffset": 4,
+          "length": 50,
+          "yOffset": 0.5,
+          "capType": "round",
+          "capWidth": 23
+        }
+      },
+      "secondaryEnabled": true,
+      "textGroups": [
+        {
+          "id": "text-6scqhg7e",
+          "enabled": true,
+          "text": "Noel",
+          "fontFamily": "Parisienne",
+          "arms": 6,
+          "textX": 14.1,
+          "letterSpacing": 0,
+          "thickness": 0,
+          "fontSize": 37.69807787560284,
+          "mirrorEnabled": true,
+          "mirrorOffset": -5,
+          "rotationOffset": 0,
+          "charOffsets": [
+            {
+              "x": 3.7,
+              "y": 0
+            },
+            {
+              "x": 0.9,
+              "y": 0
+            },
+            {
+              "x": 0.8,
+              "y": 0
+            },
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": -2,
+              "y": 0
+            },
+            {
+              "x": -3,
+              "y": 0
+            },
+            {
+              "x": -3,
+              "y": 0
+            },
+            {
+              "x": -1.4,
+              "y": 0.6
+            }
+          ],
+          "underline": {
+            "enabled": true,
+            "thickness": 1.5,
+            "startXOffset": 4.9,
+            "length": 50,
+            "yOffset": 0.8,
+            "capType": "round",
+            "capWidth": 23
+          }
+        },
+        {
+          "id": "text-1795517681272-de4n",
+          "enabled": true,
+          "text": "(",
+          "fontFamily": "Parisienne",
+          "arms": 6,
+          "textX": 1.6,
+          "letterSpacing": 0,
+          "thickness": 1,
+          "fontSize": 15.107574058682836,
+          "mirrorEnabled": true,
+          "mirrorOffset": -4,
+          "rotationOffset": 0,
+          "charOffsets": [
+            {
+              "x": 3.7,
+              "y": 0
+            },
+            {
+              "x": 0.9,
+              "y": 0
+            },
+            {
+              "x": 0.8,
+              "y": 0
+            },
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": -2,
+              "y": 0
+            },
+            {
+              "x": -3,
+              "y": 0
+            },
+            {
+              "x": -3,
+              "y": 0
+            },
+            {
+              "x": -1.4,
+              "y": 0.6
+            }
+          ],
+          "underline": {
+            "enabled": false,
+            "thickness": 1.5,
+            "startXOffset": 4,
+            "length": 50,
+            "yOffset": 0.5,
+            "capType": "round",
+            "capWidth": 23
+          }
+        }
+      ],
+      "abstracts": [],
+      "hubs": [
+        {
+          "id": "hub-1794621061138",
+          "enabled": false,
+          "shape": "star",
+          "sides": 6,
+          "outerRadius": 57.9,
+          "hollow": true,
+          "wallThickness": 20,
+          "starRatio": 0.1,
+          "rotationOffset": 30,
+          "oscillationEnabled": false,
+          "oscillationAmplitude": 5,
+          "oscillationFrequency": 6
+        },
+        {
+          "id": "hub-1794621654438",
+          "enabled": false,
+          "shape": "star",
+          "sides": 6,
+          "outerRadius": 23,
+          "hollow": true,
+          "wallThickness": 3.5,
+          "starRatio": 0.5,
+          "rotationOffset": 0,
+          "oscillationEnabled": false,
+          "oscillationAmplitude": 5,
+          "oscillationFrequency": 6
+        }
+      ],
+      "slotType": "third-front",
+      "slotLengthAdjustment": 0,
+      "slotWidthOffset": 0,
+      "slotCrossTipInLengthAdjustment": 0,
+      "slotTiltExtensionLengthAdjustment": 0,
+      "slotBridgeEnabled": true,
+      "slotBridgeManualWidthEnabled": false,
+      "slotBridgeManualWidth": 6,
+      "slotManualWidthEnabled": false,
+      "slotBridgeCrossMainManualWidthEnabled": false,
+      "slotBridgeCrossMainManualWidth": 6,
+      "slotBridgeCrossTipInManualWidthEnabled": false,
+      "slotBridgeCrossTipInManualWidth": 6,
+      "slotBridgeTiltMainManualWidthEnabled": false,
+      "slotBridgeTiltMainManualWidth": 6,
+      "slotBridgeTiltExtensionManualWidthEnabled": false,
+      "slotBridgeTiltExtensionManualWidth": 6,
+      "slotWidthCrossMainOffsetEnabled": false,
+      "slotWidthCrossMainOffset": 0,
+      "slotWidthCrossTipInOffsetEnabled": false,
+      "slotWidthCrossTipInOffset": 0,
+      "slotWidthTiltMainOffsetEnabled": false,
+      "slotWidthTiltMainOffset": 0,
+      "slotWidthTiltExtensionOffsetEnabled": false,
+      "slotWidthTiltExtensionOffset": 0,
+      "protectMatingClearance": true,
+      "slotBridges": [],
+      "images": []
+    }
+  ],
+  "activeLayerIndex": 0,
+  "color": "#38bdf8",
+  "extrusionDepth": 3,
+  "bevelEnabled": true,
+  "bevelType": "chamfer",
+  "bevelAmount": 0.15,
+  "bevelSegments": 5,
+  "slotEnabled": true,
+  "slotBakedProfileEnabled": true,
+  "manifoldExact": true,
+  "slotBridgesEnabled": true,
+  "slotLength": 95,
+  "slotWidth": 0.2,
+  "slotMode": "3-plane",
+  "quality": "low",
+  "syncAllLayers": true,
+  "highlightActivePlaneOnly": false,
+  "globalStrokeWeight": 0.3,
+  "freeFloatingCheck": true,
+  "measurementColor": "#38bdf8"
+}
