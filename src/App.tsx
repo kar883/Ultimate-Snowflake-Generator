@@ -3764,8 +3764,6 @@ const App: React.FC = () => {
   }, []);
 
   // Cache for expensive operations
-  const enabledLayersCache = useRef<Map<string, LayerConfig[]>>(new Map());
-  const lastConfigHash = useRef<string>('');
   const lastQuality = useRef<string>('');
   type ExportEstimateStats = { triangles: number; estimatedMb: number; estimatedSeconds: number };
   type ExportEstimateCalibrationEntry = { trianglesFactor: number; bytesFactor: number; secondsFactor: number; samples: number; lastUpdatedAt?: number };
@@ -4286,22 +4284,6 @@ const App: React.FC = () => {
     setRendered3DIfChanged(config3D);
   }, [autoRegenerate3D, config3D, setRendered3DIfChanged]);
 
-  // Memoized enabled layers with caching
-  const getEnabledLayers = useCallback((config: SnowflakeConfig): LayerConfig[] => {
-    const configHash = JSON.stringify({
-      layers: config.layers.map(l => ({ id: l.id, enabled: l.enabled }))
-    });
-
-    if (lastConfigHash.current !== configHash) {
-      const enabled = config.layers.filter(l => l.enabled);
-      enabledLayersCache.current.set(configHash, enabled);
-      lastConfigHash.current = configHash;
-      return enabled;
-    }
-
-    return enabledLayersCache.current.get(configHash) || [];
-  }, []);
-
   const makeGeometryFingerprint = useCallback((geo: THREE_ACTUAL.BufferGeometry): string => {
     const posAttr = geo.attributes.position as THREE_ACTUAL.BufferAttribute | undefined;
     const idxAttr = geo.index as THREE_ACTUAL.BufferAttribute | null;
@@ -4550,7 +4532,7 @@ const App: React.FC = () => {
 
     let active = true;
     const calc = async () => {
-        const enabledLayers = getEnabledLayers(config);
+        const enabledLayers = config.layers.filter(layer => layer.enabled);
         if (!enabledLayers.length) {
             if(active) setDesignDiameter(0);
             return;
@@ -4597,8 +4579,15 @@ const App: React.FC = () => {
               }
             }
             // Text
-            for (const group of [layer.primary, layer.secondary]) {
-                if (group.enabled && group.text) {
+            for (const group of getLayerTextGroups(layer)) {
+                if (!group.enabled) continue;
+                if (group.underline?.enabled) {
+                    const u = group.underline;
+                    const uEnd = group.textX + u.startXOffset + u.length;
+                    const capExt = group.mirrorEnabled && u.capType !== 'none' ? u.capWidth : 0;
+                    maxR = Math.max(maxR, uEnd + capExt + bevelPadding);
+                }
+                if (group.text?.trim()) {
                     const fontName = group.fontFamily.replace(/'/g, '').split(',')[0].trim();
                     const url = dynamicFonts[fontName] || FONT_TTF_URLS[fontName];
                     try {
@@ -4615,17 +4604,7 @@ const App: React.FC = () => {
                                 currentX += (glyph.advanceWidth * scale) + group.letterSpacing;
                             });
 
-                            let textExtent = group.textX + maxGlyphX;
-
-                            // Underline
-                            if (group.underline?.enabled) {
-                                 const u = group.underline;
-                                 const uEnd = group.textX + u.startXOffset + u.length;
-                                 let capExt = (u.capType !== 'none') ? u.capWidth : 0;
-                                 if (uEnd + capExt > textExtent) textExtent = uEnd + capExt;
-                            }
-
-                            textExtent += bevelPadding;
+                            const textExtent = group.textX + maxGlyphX + bevelPadding;
                             if (textExtent > maxR) maxR = textExtent;
                         }
                     } catch (e) {
@@ -5483,16 +5462,23 @@ const App: React.FC = () => {
   const fontName = textGroup.fontFamily.replace(/'/g, '').split(',')[0].trim();
   const url = dynamicFonts[fontName] || FONT_TTF_URLS[fontName];
 
-  try {
-    const font = await loadFont(fontName, url);
-    ensureNotStopped();
-    if (font) {
-      const totalStrokeWeight = (config.globalStrokeWeight || 0) + (textGroup.thickness || 0);
+  let font: opentype.Font | null = null;
+  if (textGroup.text?.trim()) {
+    try {
+      font = await loadFont(fontName, url);
+    } catch (error) {
+      console.warn(`Failed to load font ${fontName}:`, error);
+    }
+  }
+  ensureNotStopped();
+  const totalStrokeWeight = (config.globalStrokeWeight || 0) + (textGroup.thickness || 0);
+  const textExtrudeSettings = extrudeSettings;
+  const textShapes: THREE_ACTUAL.Shape[] = [];
+  let groupGeo: THREE_ACTUAL.BufferGeometry | null = null;
+  if (font) {
       const finalFont = font;
       const scale = textGroup.fontSize / finalFont.unitsPerEm;
       const glyphs = finalFont.stringToGlyphs(textGroup.text);
-      let textShapes: THREE_ACTUAL.Shape[] = [];
-      let nonTextShapes: THREE_ACTUAL.Shape[] = [];
       let currentX = 0;
 
       glyphs.forEach((glyph, i) => {
@@ -5513,12 +5499,6 @@ const App: React.FC = () => {
         currentX += (glyph.advanceWidth * scale) + textGroup.letterSpacing;
       });
 
-      // Combine all shapes for processing
-      const shapes = [...textShapes, ...nonTextShapes];
-
-      const textExtrudeSettings = extrudeSettings;
-      const unionTextShapes = shapes;
-
       const textKey = makeTextKey(
         layer.id,
         textGroup,
@@ -5532,8 +5512,9 @@ const App: React.FC = () => {
         textExtrudeSettings.bevelSegments,
         textExtrudeSettings.curveSegments,
       ) + (slotUsesBeveledSolids ? '::slotted-depth' : '');
-      const groupGeo = getOrCreateGeometry(geometryCache.text, textKey, () =>
-        new THREE_ACTUAL.ExtrudeGeometry(offsetBoldShapes(shapes, totalStrokeWeight, curveSeg), textExtrudeSettings));
+      groupGeo = getOrCreateGeometry(geometryCache.text, textKey, () =>
+        new THREE_ACTUAL.ExtrudeGeometry(offsetBoldShapes(textShapes, totalStrokeWeight, curveSeg), textExtrudeSettings));
+    }
 
             // Underline Logic
             const uConf = textGroup.underline;
@@ -5618,39 +5599,39 @@ const App: React.FC = () => {
             // Center the extrusion on Z-axis
             const centerZOffset = -textExtrudeSettings.depth / 2;
 
-            // Only push geometry if it has vertices
-            if (groupGeo.attributes.position?.count > 0) {
-              for (let i = 0; i < textGroup.arms; i++) {
+            for (let i = 0; i < textGroup.arms; i++) {
                 const angle = i * angleStep + (textGroup.rotationOffset * Math.PI / 180);
-                const inst = groupGeo.clone();
-                inst.translate(textGroup.textX, textGroup.mirrorOffset / 2, centerZOffset);
-                inst.rotateX(Math.PI); inst.rotateZ(-angle);
-                layerGeometries.push(inst);
-
-                addShapeInstances(
-                  unionTextShapes,
-                  composeMatrix2D(
-                    makeTranslationMatrix2D(textGroup.textX, textGroup.mirrorOffset / 2),
-                    makeScaleMatrix2D(1, -1),
-                    makeRotationMatrix2D(-angle)
-                  ),
-                  totalStrokeWeight
-                );
-
-                if (textGroup.mirrorEnabled) {
-                  const mirrored = groupGeo.clone();
-                  mirrored.translate(textGroup.textX, textGroup.mirrorOffset / 2, centerZOffset);
-                  mirrored.rotateZ(-angle);
-                  layerGeometries.push(mirrored);
+                if (groupGeo && groupGeo.attributes.position?.count > 0) {
+                  const inst = groupGeo.clone();
+                  inst.translate(textGroup.textX, textGroup.mirrorOffset / 2, centerZOffset);
+                  inst.rotateX(Math.PI); inst.rotateZ(-angle);
+                  layerGeometries.push(inst);
 
                   addShapeInstances(
-                    unionTextShapes,
+                    textShapes,
                     composeMatrix2D(
                       makeTranslationMatrix2D(textGroup.textX, textGroup.mirrorOffset / 2),
+                      makeScaleMatrix2D(1, -1),
                       makeRotationMatrix2D(-angle)
                     ),
                     totalStrokeWeight
                   );
+
+                  if (textGroup.mirrorEnabled) {
+                    const mirrored = groupGeo.clone();
+                    mirrored.translate(textGroup.textX, textGroup.mirrorOffset / 2, centerZOffset);
+                    mirrored.rotateZ(-angle);
+                    layerGeometries.push(mirrored);
+
+                    addShapeInstances(
+                      textShapes,
+                      composeMatrix2D(
+                        makeTranslationMatrix2D(textGroup.textX, textGroup.mirrorOffset / 2),
+                        makeRotationMatrix2D(-angle)
+                      ),
+                      totalStrokeWeight
+                    );
+                  }
                 }
                 if (underlineGeo && underlineGeo.attributes.position?.count > 0) {
                     const uInst = underlineGeo.clone();
@@ -5668,12 +5649,7 @@ const App: React.FC = () => {
                       underlineBevelExpansion
                     );
                 }
-              }
             }
-          }
-        } catch (error) {
-          console.warn(`Failed to load font ${fontName}:`, error);
-        }
       };
 
       const processHubs = async (hubs: HubConfig[]) => {
@@ -9270,6 +9246,7 @@ const App: React.FC = () => {
                     <div className={`absolute inset-0 w-full h-full transition-opacity duration-300 ${viewMode === '2d' ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'}`}>
                         <SnowflakePreview
                             config={config}
+                            language={language}
                             crystalMidplanes={crystalMidplanePreview?.configKey === JSON.stringify(config) ? crystalMidplanePreview.contours : null}
                             slotStrengthWarnings={currentSlotStrengthReport?.warnings ?? []}
                             globalColor={config.color}

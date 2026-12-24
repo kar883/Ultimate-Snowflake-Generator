@@ -51,6 +51,7 @@ export interface AbstractConfig {
 
 export type CrystalPreset = 'stellar' | 'fern' | 'plate';
 export type CrystalGrowthZone = 'even' | 'inner' | 'outer';
+export type CrystalCenterConfig = Omit<HubConfig, 'id' | 'enabled'>;
 
 export interface CrystalConfig {
   id?: string;
@@ -67,6 +68,11 @@ export interface CrystalConfig {
   armWidth?: number;
   branchWidth?: number;
   centerSize?: number;
+  armInnerRadius?: number;
+  armConnection?: 'stem' | 'limit';
+  branchAngle?: number;
+  branchLength?: number;
+  center?: CrystalCenterConfig;
   sectorDepth?: number;
   edgeNotches?: number;
   secondaryCount?: number;

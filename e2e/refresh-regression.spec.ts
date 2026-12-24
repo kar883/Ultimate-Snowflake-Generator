@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { SnowflakeConfig } from '../src/types';
+import { createDefaultConfig, createDefaultHub } from '../src/defaults';
 
 test.setTimeout(240_000);
 
@@ -9,6 +10,96 @@ async function settled(page: Page) {
   await expect(page.getByRole('alert')).toHaveCount(0);
   await page.waitForTimeout(500);
 }
+
+test('2D preview returns to the base plane when slots are off', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  const config = createDefaultConfig();
+  Object.assign(config, { projectName: '2D slot view', slotEnabled: false, syncAllLayers: false });
+  config.layers.forEach((layer, index) => {
+    layer.enabled = true;
+    layer.primary.enabled = false;
+    layer.textGroups?.forEach(group => { group.enabled = false; });
+    layer.hubs = [{ ...createDefaultHub(`view-hub-${index}`), enabled: true }];
+    layer.hangingRing = { enabled: true, x: index * 10, y: 0, innerDiameter: 9, outerDiameter: 12 };
+  });
+  await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+    name: '2d-slot-view.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)),
+  });
+  await expect(page.getByRole('textbox', { name: 'PROJECT NAME' })).toHaveValue('2D slot view');
+  const preview = page.locator('[data-tutorial="preview"]');
+  const planes = preview.locator('[data-plane-geometry]');
+  const rings = preview.locator('[data-hanging-ring-overlay]');
+  const world = preview.locator('svg.cursor-move > g');
+  await expect(planes).toHaveCount(1);
+  await expect(planes.first()).toHaveAttribute('data-plane-geometry', config.layers[0].id);
+  await expect(rings).toHaveCount(1);
+  await expect(rings.first()).toHaveAttribute('data-hanging-ring-overlay', config.layers[0].id);
+  await expect(preview.locator('[data-slot-preview]')).toHaveCount(0);
+  const initialTransform = await world.getAttribute('transform');
+
+  const slots = page.locator('[data-tutorial="slots"] button').first();
+  const slotMenu = page.locator('[data-tutorial="slots"] button').nth(1);
+  await slots.click();
+  await expect(planes).toHaveCount(3);
+  await expect(rings).toHaveCount(3);
+  await expect(preview.locator('[data-slot-preview]')).toHaveCount(3);
+  await slotMenu.click();
+  await page.locator('[data-tutorial="slots-menu"] button', { hasText: /^2-plane$/i }).click();
+  await expect(planes).toHaveCount(2);
+  await expect(rings).toHaveCount(2);
+  await slots.click();
+  await expect(planes).toHaveCount(1);
+  await expect(rings).toHaveCount(1);
+  await slots.click();
+  await expect(planes).toHaveCount(2);
+  if (!await page.locator('[data-tutorial="slots-menu"]').isVisible()) await slotMenu.click();
+  await page.locator('[data-tutorial="slots-menu"] button', { hasText: /^3-plane$/i }).click();
+  await expect(planes).toHaveCount(3);
+  await expect(rings).toHaveCount(3);
+
+  const saveConfig = async () => {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('[data-tutorial="save"]').click(),
+    ]);
+    const stream = await download.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as SnowflakeConfig;
+  };
+  const before = await saveConfig();
+  await preview.locator('svg.cursor-move').hover();
+  await page.mouse.wheel(0, -600);
+  await expect(world).not.toHaveAttribute('transform', initialTransform!);
+  await slots.click();
+  await expect(planes).toHaveCount(1);
+  await expect(rings).toHaveCount(1);
+  await expect(preview.locator('[data-slot-preview]')).toHaveCount(0);
+  await expect(world).toHaveAttribute('transform', initialTransform!);
+  const after = await saveConfig();
+  expect(after.slotEnabled).toBe(false);
+  expect(after.layers).toEqual(before.layers);
+});
+
+test('2D preview indicates when the base plane is disabled with slots off', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  const config = createDefaultConfig();
+  config.projectName = 'Disabled 2D base';
+  config.layers[0].enabled = false;
+  config.layers[1].enabled = true;
+  await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+    name: 'disabled-2d-base.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)),
+  });
+  await expect(page.getByRole('textbox', { name: 'PROJECT NAME' })).toHaveValue('Disabled 2D base');
+  const preview = page.locator('[data-tutorial="preview"]');
+  await expect(preview.locator('[data-plane-geometry]')).toHaveCount(0);
+  await expect(preview.getByText('Base plane is disabled (enable it to show the 2D preview)')).toBeVisible();
+  await page.locator('[data-tutorial="settings"]').click();
+  await page.locator('[data-shortcuts-modal]').getByRole('button', { name: 'Español' }).click();
+  await expect(preview.getByText('El plano base está desactivado (actívalo para ver la vista previa 2D)')).toBeVisible();
+});
 
 test('refresh rebuilds the latest loaded and edited slot configuration', async ({ page }) => {
   const errors: string[] = [];

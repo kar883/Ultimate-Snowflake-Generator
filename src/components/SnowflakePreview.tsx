@@ -31,6 +31,7 @@ const getDescription = (key: string, t?: (key: string) => string): string => {
 
 interface SnowflakePreviewProps {
   config: SnowflakeConfig;
+  language: string;
   crystalMidplanes?: Record<string, Array<Array<[number, number]>>> | null;
   slotStrengthWarnings?: SlotStrengthWarning[];
   globalColor: string;
@@ -74,9 +75,9 @@ const getLayerTextGroups = (layer: LayerConfig): TextGroupConfig[] => {
 };
 
 const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
-  config, crystalMidplanes, slotStrengthWarnings = [], globalColor, globalBevel, globalBevelAmount, globalThickness, slotEnabled, slotLength, slotWidth, svgRef, dynamicFonts, undo, redo, canUndo, canRedo, calculatedDiameter, shortcuts, fontsPreloaded, activeLayerId, syncAllLayers = true, highlightActivePlaneOnly = false, backgroundColor = '#020617', onUpdateConfig
+  config, language, crystalMidplanes, slotStrengthWarnings = [], globalColor, globalBevel, globalBevelAmount, globalThickness, slotEnabled, slotLength, slotWidth, svgRef, dynamicFonts, undo, redo, canUndo, canRedo, calculatedDiameter, shortcuts, fontsPreloaded, activeLayerId, syncAllLayers = true, highlightActivePlaneOnly = false, backgroundColor = '#020617', onUpdateConfig
 }) => {
-  const { t } = useTranslation(config.language || 'en');
+  const { t } = useTranslation(language);
   // Use a ref for the font cache so loading a font never triggers an infinite
   // re-render loop (the old useState caused: load font → setFonts → effect re-fires
   // → tries to load font again → repeat).  A lightweight forceUpdate counter is
@@ -123,23 +124,29 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
   const lastPos = useRef({ x: 0, y: 0 });
 
   const hasUserInteracted = useRef(false);
+  const previousSlotEnabled = useRef(slotEnabled);
 
   const enabledLayers = useMemo(() => config.layers.filter(l => l.enabled), [config.layers]);
+  const visibleLayers = useMemo(() => {
+    if (slotEnabled) return enabledLayers;
+    const base = config.layers[0];
+    return base?.enabled ? [base] : [];
+  }, [config.layers, enabledLayers, slotEnabled]);
   const planeGeometryRefs = useRef(new Map<string, SVGGElement>());
   const [planeBounds, setPlaneBounds] = useState<Record<string, { x: number; y: number; width: number; height: number }>>({});
 
   useEffect(() => {
     const nextBounds: Record<string, { x: number; y: number; width: number; height: number }> = {};
-    enabledLayers.forEach((layer) => {
+    visibleLayers.forEach((layer) => {
       const geometry = planeGeometryRefs.current.get(layer.id);
       if (geometry) nextBounds[layer.id] = geometry.getBBox();
     });
     setPlaneBounds(nextBounds);
-  }, [enabledLayers, inPlaneScale, config.globalStrokeWeight, fontLoadCount, crystalMidplanes]);
+  }, [visibleLayers, inPlaneScale, config.globalStrokeWeight, fontLoadCount, crystalMidplanes]);
 
   const requiredInitialFonts = useMemo(() => {
     const required = new Set<string>();
-    enabledLayers.forEach(layer => {
+    visibleLayers.forEach(layer => {
       const collectIfNeeded = (group: TextGroupConfig) => {
         if (!group.enabled || !group.text?.trim()) return;
         const name = group.fontFamily.replace(/'/g, '').split(',')[0].trim();
@@ -148,7 +155,7 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
       getLayerTextGroups(layer).forEach(collectIfNeeded);
     });
     return Array.from(required);
-  }, [enabledLayers]);
+  }, [visibleLayers]);
 
   const allInitialFontsLoaded = useMemo(() => {
     // fontLoadCount is intentionally read to re-evaluate when fontsRef is mutated.
@@ -173,7 +180,7 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
   const fitView = useCallback(() => {
     if (containerSize.width === 0 || containerSize.height === 0) return;
 
-    const count = enabledLayers.length;
+    const count = visibleLayers.length;
     const effectiveCount = Math.max(1, count);
 
     const totalWidth = (Math.max(0, effectiveCount - 1) * layerSpacing) + modelDiameter + 100;
@@ -189,19 +196,23 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
         }
         return prev;
     });
-  }, [containerSize, enabledLayers.length, layerSpacing, modelDiameter]);
+  }, [containerSize, visibleLayers.length, layerSpacing, modelDiameter]);
 
   useEffect(() => {
+    if (previousSlotEnabled.current !== slotEnabled) {
+      previousSlotEnabled.current = slotEnabled;
+      hasUserInteracted.current = false;
+    }
     if (!hasUserInteracted.current) {
         fitView();
     }
-  }, [fitView]);
+  }, [fitView, slotEnabled]);
 
   useEffect(() => {
     // Don't try to load fonts until preloading is complete
     if (!fontsPreloaded) return;
     
-    config.layers.filter(l => l.enabled).forEach(l => {
+    visibleLayers.forEach(l => {
       const loadFontIfNeeded = (family: string) => {
         const name = family.replace(/'/g, '').split(',')[0].trim();
         
@@ -233,7 +244,7 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
   // Intentionally excludes fontsRef (stable ref) and fontLoadCount to avoid the loop.
   // Re-runs only when the actual font names / URLs change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.layers, dynamicFonts, fontsPreloaded]);
+  }, [visibleLayers, dynamicFonts, fontsPreloaded]);
 
   // Check for preloaded fonts on mount
   useEffect(() => {
@@ -242,7 +253,7 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
     
     const checkPreloadedFonts = () => {
       let foundPreloaded = false;
-      config.layers.filter(l => l.enabled).forEach(l => {
+      visibleLayers.forEach(l => {
         const checkFont = (family: string) => {
           const name = family.replace(/'/g, '').split(',')[0].trim();
           if (!fontsRef.current[name] && !((fontsRef.current as any)[`__loading_${name}`])) {
@@ -270,7 +281,7 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
     // Also check after a short delay in case fonts are still loading
     const timer = setTimeout(checkPreloadedFonts, 1000);
     return () => clearTimeout(timer);
-  }, [config.layers, fontsPreloaded]);
+  }, [visibleLayers, fontsPreloaded]);
 
   useEffect(() => {
     if (!svgRef.current) return;
@@ -845,7 +856,7 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
 
   const centerX = containerSize.width / 2;
   const centerY = containerSize.height / 2;
-  const hasEnabledLayers = enabledLayers.length > 0;
+  const hasVisibleLayers = visibleLayers.length > 0;
   // Keep layer content invisible until all required fonts are loaded so the
   // user never sees intermediate partial-font states. All re-renders during
   // font loading happen at opacity 0; the final result fades in once ready.
@@ -987,9 +998,11 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
            <path d="M 100 0 L 0 0 0 100" fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth="1"/>
         </pattern>
         <rect width="100%" height="100%" fill="url(#grid)" />
-        {!hasEnabledLayers && (
+        {!hasVisibleLayers && (
           <text x="50%" y="50%" textAnchor="middle" fill="rgba(255,255,255,0.7)" fontSize="20" dominantBaseline="middle">
-            No 2D content enabled (enable layer or add elements)
+            {!slotEnabled && config.layers[0] && !config.layers[0].enabled
+              ? t('Base plane is disabled (enable it to show the 2D preview)')
+              : 'No 2D content enabled (enable layer or add elements)'}
           </text>
         )}
         <g
@@ -997,9 +1010,9 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
           style={{ opacity: layersVisible ? 1 : 0, transition: layersVisible ? 'opacity 0.2s ease' : 'none' }}
         >
           {(() => {
-            const shouldEmphasizeActiveLayer = highlightActivePlaneOnly && !syncAllLayers && enabledLayers.length > 1;
-            return enabledLayers.map((layer, index) => {
-              const offsetX = (index - (enabledLayers.length - 1) / 2) * layerSpacing;
+            const shouldEmphasizeActiveLayer = highlightActivePlaneOnly && !syncAllLayers && visibleLayers.length > 1;
+            return visibleLayers.map((layer, index) => {
+              const offsetX = (index - (visibleLayers.length - 1) / 2) * layerSpacing;
               const layerColor = globalColor;
               const useCrystalMidplane = slotEnabled && config.crystalSlotReinforcement === true
                 && getLayerCrystals(layer).some(crystal => crystal.enabled);
@@ -1179,17 +1192,17 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
               );
             });
           })()}
-          {enabledLayers.map((layer, index) => {
+          {visibleLayers.map((layer, index) => {
             if (!layer.hangingRing?.enabled) return null;
             const { innerDiameter, outerDiameter } = getHangingRingDimensions(layer.hangingRing);
             const ringTubeRadius = (outerDiameter - innerDiameter) / 2;
-            const shouldEmphasizeActiveLayer = highlightActivePlaneOnly && !syncAllLayers && enabledLayers.length > 1;
+            const shouldEmphasizeActiveLayer = highlightActivePlaneOnly && !syncAllLayers && visibleLayers.length > 1;
             const isActiveLayer = !!activeLayerId && layer.id === activeLayerId;
             const layerOpacity = shouldEmphasizeActiveLayer ? (isActiveLayer ? 1 : 0.32) : 1;
             const emphasisFilter = shouldEmphasizeActiveLayer
               ? (isActiveLayer ? 'drop-shadow(0 0 10px rgba(14,165,233,0.65))' : 'grayscale(0.45) brightness(0.72)')
               : 'none';
-            const offsetX = (index - (enabledLayers.length - 1) / 2) * layerSpacing;
+            const offsetX = (index - (visibleLayers.length - 1) / 2) * layerSpacing;
             return (
               <g
                 key={`${layer.id}-hanging-ring-overlay`}

@@ -1,13 +1,34 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import * as THREE from 'three';
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { offsetBoldShapes } from '../src/utils/boldShapes';
 import { BoundedResourceCache, geometryByteSize, makeUnderlineKey, modelCache3D } from '../src/geometryCache';
 import { ImprovedSlotCutCache } from '../src/improvedSlotCache';
-import { createDefaultConfig, createDefaultTextGroup } from '../src/defaults';
+import { createDefaultAbstract, createDefaultConfig, createDefaultTextGroup } from '../src/defaults';
 import { createCappedUnderline } from '../src/utils/underlineGeometry';
 import { getPositionTopologyReport } from '../src/surgicalSlotRepair';
+
+async function exportStlBounds(page: Page, shortcut: string) {
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 120_000 }),
+    page.keyboard.press(shortcut),
+  ]);
+  const stream = await download.createReadStream();
+  const parts: Buffer[] = [];
+  for await (const chunk of stream) parts.push(Buffer.from(chunk));
+  const stl = Buffer.concat(parts);
+  expect(stl.readUInt32LE(80)).toBeGreaterThan(0);
+  let minX = Infinity, maxX = -Infinity;
+  for (let offset = 84; offset + 50 <= stl.length; offset += 50) {
+    for (let vertex = 0; vertex < 3; vertex++) {
+      const x = stl.readFloatLE(offset + 12 + vertex * 12);
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+    }
+  }
+  return { minX, maxX };
+}
 
 test('geometry caches evict least-recently-used entries and dispose cleared models', () => {
   const disposed: string[] = [];
@@ -186,6 +207,175 @@ test('capped underline preview responds to arm length and cap style', async ({ p
     await expect(preview.locator(`[data-underline-cap="${style.toLowerCase()}"]`).first()).toBeAttached();
     await expect(page.getByRole('slider', { name: 'Underline Length' })).toHaveValue('80');
   }
+});
+
+test('empty text groups retain enabled underlines in 3D and STL exports', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  const config = createDefaultConfig();
+  Object.assign(config, { slotEnabled: false, bevelEnabled: false, quality: 'low', syncAllLayers: false });
+  config.layers.forEach((layer, index) => { layer.enabled = index === 0; });
+  const first = createDefaultTextGroup('', 0, 20, 10);
+  Object.assign(first, { arms: 1, fontFamily: 'Unavailable test font' });
+  first.underline = { ...first.underline, enabled: true, length: 20, yOffset: -5 };
+  const second = createDefaultTextGroup('   ', 0, 20, 60);
+  Object.assign(second, { arms: 1, mirrorEnabled: true, fontFamily: 'Unavailable test font' });
+  second.underline = { ...second.underline, enabled: true, length: 20, yOffset: -5, capType: 'round', capWidth: 8 };
+  const disabled = createDefaultTextGroup('', 0, 20, 140);
+  Object.assign(disabled, { arms: 1, enabled: false });
+  disabled.underline = { ...disabled.underline, enabled: true };
+  const layer = config.layers[0];
+  Object.assign(layer, { primary: first, secondary: second, secondaryEnabled: true, textGroups: [first, second, disabled] });
+  await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+    name: 'empty-underlines.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)),
+  });
+  const preview = page.locator('[data-tutorial="preview"]');
+  await expect(preview.locator('[data-underline-cap="round"]')).toHaveCount(1);
+  await expect(page.getByText('Project loaded successfully!')).toBeVisible();
+
+  const exportBounds = async () => {
+    const { minX, maxX } = await exportStlBounds(page, 'Control+e');
+    expect(minX).toBeCloseTo(9.25, 1);
+    expect(maxX).toBeCloseTo(88, 1);
+  };
+  await exportBounds();
+  await page.locator('[data-tutorial="view-3d"]').click();
+  await expect(page.getByText('Generating…', { exact: true })).toBeHidden({ timeout: 120_000 });
+  await page.getByRole('button', { name: 'ID Bodies' }).click();
+  await expect(page.getByText('1 disconnected body highlighted.')).toBeVisible({ timeout: 120_000 });
+  await page.getByRole('button', { name: 'Bodies: Alert' }).click();
+  await exportBounds();
+  const diameter = page.getByText('Diameter', { exact: true }).locator('..');
+  await expect(diameter).toContainText('176.0');
+  await page.locator('div.group').filter({ hasText: /^Text\s*2\s*ON\s*X$/ }).click();
+  await page.getByRole('slider', { name: 'Underline Length' }).fill('40');
+  await expect(diameter).toContainText('216.0');
+});
+
+test('empty-text underlines survive slot-enabled STL export', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  const config = createDefaultConfig();
+  Object.assign(config, {
+    projectName: 'Empty underline slots', slotEnabled: true, slotMode: '2-plane',
+    automaticSlotLength: false, slotLength: 10, slotWidth: 0,
+    slotBridgesEnabled: false, bevelEnabled: false, quality: 'low', syncAllLayers: false,
+  });
+  config.layers.forEach((layer, index) => {
+    layer.enabled = index < 2;
+    const group = createDefaultTextGroup('', 0, 20, 10);
+    Object.assign(group, { arms: 1, fontFamily: 'Unavailable test font' });
+    group.underline = { ...group.underline, enabled: true, length: 20, thickness: 4, yOffset: -10 };
+    layer.primary = group;
+    layer.textGroups = [group];
+  });
+  await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+    name: 'empty-underlines-slots.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)),
+  });
+  await expect(page.getByRole('textbox', { name: 'PROJECT NAME' })).toHaveValue('Empty underline slots');
+  await expect(page.getByText('Project loaded successfully!')).toBeVisible();
+  const { minX, maxX } = await exportStlBounds(page, 'Control+a');
+  expect(minX).toBeCloseTo(8, 1);
+  expect(maxX).toBeCloseTo(32, 1);
+});
+
+test('sine frequency fine control adjusts and preserves thousandths', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  const config = createDefaultConfig();
+  Object.assign(config, { projectName: 'Fine sine frequency', bevelEnabled: false, quality: 'low' });
+  const layer = config.layers[0];
+  layer.primary.enabled = false;
+  layer.textGroups?.forEach(group => { group.enabled = false; });
+  layer.abstracts = [{ ...createDefaultAbstract('sine-test', 'sine'), enabled: true, frequency: 0.02 }];
+  await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+    name: 'fine-sine.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)),
+  });
+  await expect(page.getByRole('textbox', { name: 'PROJECT NAME' })).toHaveValue('Fine sine frequency');
+  await page.locator('[data-tutorial="tab-abstract"]').click();
+  const slider = page.getByRole('slider', { name: 'Frequency' });
+  const row = slider.locator('..');
+  const fine = row.getByRole('checkbox', { name: 'Fine control' });
+  const input = row.locator('input[type="number"]');
+  const increment = input.locator('..').locator('..').locator('button').nth(2);
+  const path = page.locator('[data-plane-geometry] path').first();
+  const beforePath = await path.getAttribute('d');
+  await expect(fine).not.toBeChecked();
+  await expect(slider).toHaveAttribute('step', '0.01');
+  await expect(input).toHaveValue('0.02');
+
+  const exportStl = async () => {
+    await page.locator('[data-tutorial="tab-abstract"]').click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 120_000 }),
+      page.keyboard.press('Control+e'),
+    ]);
+    const stream = await download.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+    const stl = Buffer.concat(chunks);
+    expect(stl.readUInt32LE(80)).toBeGreaterThan(0);
+    return stl;
+  };
+  const beforeStl = await exportStl();
+  await fine.check();
+  await expect(slider).toHaveAttribute('step', '0.001');
+  await expect(input).toHaveValue('0.020');
+  await slider.focus();
+  await slider.press('ArrowRight');
+  await expect(input).toHaveValue('0.021');
+  await expect(path).not.toHaveAttribute('d', beforePath!);
+  const afterStl = await exportStl();
+  const maxY = (stl: Buffer) => {
+    const geometry = new STLLoader().parse(Uint8Array.from(stl).buffer);
+    geometry.computeBoundingBox();
+    const result = geometry.boundingBox!.max.y;
+    geometry.dispose();
+    return result;
+  };
+  expect(Math.abs(maxY(afterStl) - maxY(beforeStl))).toBeGreaterThan(0.0001);
+
+  await fine.uncheck();
+  await expect(slider).toHaveValue('0.021');
+  await expect(input).toHaveValue('0.021');
+  await slider.focus();
+  await slider.press('ArrowRight');
+  await expect(slider).toHaveValue('0.031');
+  await expect(input).toHaveValue('0.031');
+  await increment.click();
+  await expect(input).toHaveValue('0.041');
+  const [project] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('[data-tutorial="save"]').click(),
+  ]);
+  const projectStream = await project.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of projectStream) chunks.push(Buffer.from(chunk));
+  expect(JSON.parse(Buffer.concat(chunks).toString('utf8')).layers[0].abstracts[0].frequency).toBeCloseTo(0.041, 5);
+
+  await fine.check();
+  await increment.click();
+  await expect(input).toHaveValue('0.042');
+  await input.fill('0.401');
+  await input.press('Enter');
+  await expect(row.getByTitle('Reset to Default')).toBeVisible();
+  await row.getByTitle('Reset to Default').click();
+  await expect(input).toHaveValue('0.400');
+  await slider.fill('0.01');
+  await slider.press('ArrowLeft');
+  await expect(input).toHaveValue('0.010');
+  await slider.fill('1');
+  await slider.press('ArrowRight');
+  await expect(input).toHaveValue('1.000');
+  await page.getByRole('button', { name: 'zigzag', exact: true }).click();
+  await expect(row.getByRole('checkbox', { name: 'Fine control' })).toHaveCount(0);
+  await expect(slider).toHaveAttribute('step', '0.01');
+  await page.getByRole('button', { name: 'sine', exact: true }).click();
+  await expect(fine).toBeChecked();
+  await expect(slider).toHaveAttribute('step', '0.001');
 });
 
 test('factory values can be saved again after changing defaults', async ({ page }) => {

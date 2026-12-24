@@ -3,6 +3,118 @@ import * as fs from 'node:fs';
 import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 
+test('crystal arm, branch and hollow center controls persist and export the same opening', async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+  await page.goto('/');
+  const config = await page.evaluate(async () => {
+    const defaultsPath = '/src/defaults.ts';
+    const crystalPath = '/src/utils/crystalGeometry.ts';
+    const { createDefaultConfig } = await import(defaultsPath);
+    const { createCrystalPreset } = await import(crystalPath);
+    const value = createDefaultConfig();
+    Object.assign(value, { projectName: 'Custom crystal center', bevelEnabled: false, quality: 'low', syncAllLayers: false });
+    const layer = value.layers[0];
+    layer.primary.enabled = false;
+    layer.textGroups.forEach((group: { enabled: boolean }) => { group.enabled = false; });
+    layer.crystals = [{ ...createCrystalPreset('stellar'), variation: 0, secondaryEnabled: false }];
+    return value;
+  });
+  const load = async (value: typeof config) => {
+    await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+      name: 'custom-crystal.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value)),
+    });
+    await expect(page.getByRole('textbox', { name: 'PROJECT NAME' })).toHaveValue(value.projectName);
+  };
+  await load(config);
+  await page.locator('[data-tutorial="tab-crystal"]').click();
+  const outline = page.locator('[data-crystal-outline]').first();
+  const initial = await outline.getAttribute('d');
+  await page.getByRole('slider', { name: 'Crystal Radius', exact: true }).fill('75');
+  await page.getByRole('slider', { name: 'Arm Inner Radius', exact: true }).fill('30');
+  await page.getByRole('slider', { name: 'Primary Branch Angle', exact: true }).fill('45');
+  await page.getByRole('slider', { name: 'Primary Branch Length', exact: true }).fill('80');
+  await expect(outline).not.toHaveAttribute('d', initial!);
+  await page.getByRole('button', { name: 'star', exact: true }).click();
+  await page.getByRole('slider', { name: 'Center Outer Radius', exact: true }).fill('20');
+  await page.getByRole('checkbox', { name: 'Hollow Center' }).locator('..').click();
+  await page.getByRole('slider', { name: 'Center Inner Radius', exact: true }).fill('5');
+  await page.getByRole('checkbox', { name: 'Center Oscillation' }).locator('..').click();
+  await page.getByRole('slider', { name: 'Center Oscillation Amplitude', exact: true }).fill('1');
+  const extended = await outline.getAttribute('d');
+  await page.getByRole('button', { name: 'Limit to center', exact: true }).click();
+  await expect(outline).not.toHaveAttribute('d', extended!);
+  await page.getByRole('button', { name: 'Extend to center', exact: true }).click();
+  await expect(outline).toHaveAttribute('d', extended!);
+  expect(await outline.evaluate((path: SVGPathElement) => ({
+    center: path.isPointInFill(new DOMPoint(0, 0)),
+    ring: path.isPointInFill(new DOMPoint(8, 0)),
+  }))).toEqual({ center: false, ring: true });
+
+  const [project] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('[data-tutorial="save"]').click(),
+  ]);
+  const saved = JSON.parse(fs.readFileSync((await project.path())!, 'utf8'));
+  expect(saved.layers[0].crystals[0]).toMatchObject({
+    radius: 75, armInnerRadius: 30, armConnection: 'stem', branchAngle: 45, branchLength: 80,
+    center: { shape: 'star', outerRadius: 20, wallThickness: 15, hollow: true, oscillationEnabled: true, oscillationAmplitude: 1 },
+  });
+  await load(saved);
+  await expect(outline).toHaveAttribute('d', extended!);
+  await page.locator('[data-tutorial="tab-crystal"]').click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 120_000 }),
+    page.keyboard.press('Control+e'),
+  ]);
+  const bytes = fs.readFileSync((await download.path())!);
+  const geometry = new STLLoader().parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  const intersects = (x: number) => new THREE.Raycaster(
+    new THREE.Vector3(x, 0, 100), new THREE.Vector3(0, 0, -1),
+  ).intersectObject(mesh).length;
+  expect(intersects(0)).toBe(0);
+  expect(intersects(8)).toBeGreaterThan(0);
+  const positions = geometry.getAttribute('position');
+  const edges = new Map<string, number>();
+  for (let i = 0; i < positions.count; i += 3) {
+    const vertices = [0, 1, 2].map(offset =>
+      [positions.getX(i + offset), positions.getY(i + offset), positions.getZ(i + offset)]
+        .map(value => value.toFixed(5)).join(','));
+    for (let edge = 0; edge < 3; edge++) {
+      const key = [vertices[edge], vertices[(edge + 1) % 3]].sort().join('|');
+      edges.set(key, (edges.get(key) ?? 0) + 1);
+    }
+  }
+  expect([...edges.values()].filter(count => count !== 2)).toEqual([]);
+  geometry.dispose();
+  mesh.material.dispose();
+
+  Object.assign(saved, { slotEnabled: true, slotMode: '2-plane', slotBridgesEnabled: false });
+  saved.layers[1].enabled = true;
+  saved.layers[1].crystals = structuredClone(saved.layers[0].crystals);
+  await load(saved);
+  await page.locator('[data-tutorial-toggle="export"]').click();
+  const menu = page.locator('[data-tutorial="export-menu"]');
+  await menu.getByRole('button', { name: 'STL', exact: true }).click();
+  const base = menu.getByRole('button', { name: /Base Plane/i });
+  if (!/Selected$/i.test(await base.innerText())) await base.click();
+  const [slotted] = await Promise.all([
+    page.waitForEvent('download', { timeout: 120_000 }),
+    menu.getByRole('button', { name: /^Export Selected/i }).click(),
+  ]);
+  expect(fs.statSync((await slotted.path())!).size).toBeGreaterThan(84);
+  config.projectName = 'Legacy crystal';
+  config.layers[0].crystal = config.layers[0].crystals[0];
+  delete config.layers[0].crystals;
+  await load(config);
+  await expect(outline).toHaveAttribute('d', initial!);
+  await expect(page.getByRole('button', { name: 'Original', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(errors).toEqual([]);
+});
+
 test('secondary offshoot toggles stay in place without scrolling the whole app', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
   await page.goto('/');
@@ -77,6 +189,7 @@ test('hanging rings render above all enabled plane geometry', async ({ page }) =
     const { createDefaultConfig } = await import(defaultsPath);
     const value = createDefaultConfig();
     value.projectName = 'hanging-ring-z-order';
+    value.slotEnabled = true;
     value.layers.forEach(layer => {
       layer.enabled = true;
       layer.hangingRing = { enabled: true, x: 0, y: 0, innerDiameter: 9, outerDiameter: 12 };

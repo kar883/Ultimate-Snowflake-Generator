@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useContext, createContext } from 'react';
 import { createPortal } from 'react-dom';
-import { SnowflakeConfig, TextGroupConfig, HubConfig, CharOffset, LayerConfig, AbstractConfig, CrystalConfig, CrystalGrowthZone, DesignQuality, ShortcutConfig, ImageConfig, createDefaultImage } from '../types';
-import { createCrystalOutline, createCrystalPreset, getLayerCrystals, randomizeCrystalSettings } from '../utils/crystalGeometry';
+import { SnowflakeConfig, TextGroupConfig, HubConfig, CharOffset, LayerConfig, AbstractConfig, CrystalCenterConfig, CrystalConfig, CrystalGrowthZone, DesignQuality, ShortcutConfig, ImageConfig, createDefaultImage } from '../types';
+import { createCrystalOutline, createCrystalPreset, getDefaultCrystalCenter, getLayerCrystals, randomizeCrystalSettings } from '../utils/crystalGeometry';
 import type { SlotStrengthWarning } from '../utils/slotStrength';
 import { CURSIVE_FONTS, FONT_TTF_URLS } from '../constants';
 import { SystemFontButton } from './LocalFontPicker';
@@ -323,11 +323,14 @@ const SETTING_SEARCH_GROUPS: Record<ControlPanelTab, readonly string[]> = {
     'Angle Variation', 'Length Variation', 'Thickness Decay',
   ],
   crystal: [
-    'Crystal Arms', 'Crystal Radius', 'Arm Width', 'Branch Width', 'Minimum Branch Width',
-    'Branch Pairs', 'Rounded Tips',
+    'Crystal Arms', 'Crystal Radius', 'Arm Inner Radius', 'Arm Connection', 'Arm Width', 'Branch Width', 'Minimum Branch Width',
+    'Branch Pairs', 'Primary Branch Angle', 'Primary Branch Length', 'Rounded Tips',
     'Enable Secondary Offshoots', 'Secondary Offshoots', 'Secondary Thickness',
     'Secondary Density', 'Secondary Length', 'Secondary Angle', 'Offshoots on Both Sides',
-    'Center Size', 'Growth Zone', 'Imperfection', 'Reinforce Crystal Slots', 'Random Seed', 'Crystal Random Seed',
+    'Center Size', 'Center Shape', 'Center Outer Radius', 'Hollow Center', 'Center Inner Radius',
+    'Center Wall Thickness', 'Hub Sides', 'Star Ratio', 'Rotation', 'Center Oscillation',
+    'Center Oscillation Amplitude', 'Center Oscillation Frequency',
+    'Growth Zone', 'Imperfection', 'Reinforce Crystal Slots', 'Random Seed', 'Crystal Random Seed',
     'Sector Depth', 'Edge Notches',
   ],
   planes: [
@@ -358,6 +361,7 @@ const SETTING_SEARCH_TARGET_ALIASES: Record<string, string> = {
   'abstract:Abstract Outer Radius': 'Outer Radius',
   'abstract:Branch Length': 'Initial Length',
   'crystal:Random Seed': 'Crystal Random Seed',
+  'crystal:Center Oscillation': 'Oscillation',
 };
 
 const SETTING_SEARCH_FALLBACKS: Record<string, string> = {
@@ -417,10 +421,25 @@ const SETTING_SEARCH_FALLBACKS: Record<string, string> = {
   'Rounded Tips': 'Add Crystal',
   'Crystal Arms': 'Add Crystal',
   'Crystal Radius': 'Add Crystal',
+  'Arm Inner Radius': 'Add Crystal',
+  'Arm Connection': 'Add Crystal',
   'Arm Width': 'Add Crystal',
   'Branch Width': 'Add Crystal',
   'Minimum Branch Width': 'Add Crystal',
   'Branch Pairs': 'Add Crystal',
+  'Primary Branch Angle': 'Add Crystal',
+  'Primary Branch Length': 'Add Crystal',
+  'Center Shape': 'Add Crystal',
+  'Center Outer Radius': 'Add Crystal',
+  'Hollow Center': 'Add Crystal',
+  'Center Inner Radius': 'Hollow Center',
+  'Center Wall Thickness': 'Hollow Center',
+  'crystal:Hub Sides': 'Center Shape',
+  'crystal:Star Ratio': 'Center Shape',
+  'crystal:Rotation': 'Add Crystal',
+  'Center Oscillation': 'Add Crystal',
+  'Center Oscillation Amplitude': 'Oscillation',
+  'Center Oscillation Frequency': 'Oscillation',
   'Growth Zone': 'Add Crystal',
   'Center Size': 'Add Crystal',
   Imperfection: 'Add Crystal',
@@ -1427,10 +1446,11 @@ interface DeferredNumberInputProps {
   className?: string;
   disabled?: boolean;
   suffix?: string;
+  minimumDecimals?: number;
 }
 
-export const DeferredNumberInput: React.FC<DeferredNumberInputProps> = ({ value, min, max, step, onChange, className, disabled, suffix }) => {
-  const decimals = step < 1 ? (step < 0.1 ? 2 : 1) : 0;
+export const DeferredNumberInput: React.FC<DeferredNumberInputProps> = ({ value, min, max, step, onChange, className, disabled, suffix, minimumDecimals = 0 }) => {
+  const decimals = Math.max(minimumDecimals, step < 1 ? (step < 0.01 ? 3 : step < 0.1 ? 2 : 1) : 0);
   const safeValue = typeof value === 'number' && !isNaN(value) ? value : (min || 0);
 
   const [localValue, setLocalValue] = useState<string>(safeValue.toFixed(decimals));
@@ -1961,6 +1981,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   const [selectedCharIndex, setSelectedCharIndex] = useState(0);
   const [selectedHubIndex, setSelectedHubIndex] = useState(0);
   const [selectedAbstractIndex, setSelectedAbstractIndex] = useState(0);
+  const [fineSineFrequency, setFineSineFrequency] = useState(false);
   const [selectedCrystalIndex, setSelectedCrystalIndex] = useState(0);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [fontSearch, setFontSearch] = useState('');
@@ -2366,10 +2387,22 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
     defaultValue?: number,
     extraLabel?: React.ReactNode,
     onSaveDefault?: () => void,
-    descriptionKey?: string
+    descriptionKey?: string,
+    minimumDecimals?: number,
+    preserveOffStepValue = false
   ) => {
     const safeValue = typeof value === 'number' && !isNaN(value) ? value : (defaultValue ?? min);
-    const showRevert = defaultValue !== undefined && Math.abs(safeValue - defaultValue) > 0.01;
+    const showRevert = defaultValue !== undefined && Math.abs(safeValue - defaultValue) > (minimumDecimals === 3 ? 1e-8 : 0.01);
+    const stepPosition = (safeValue - min) / step;
+    // Native range inputs otherwise round a fine value when switching to the coarse step.
+    const offStep = preserveOffStepValue && Math.abs(stepPosition - Math.round(stepPosition)) > 1e-8;
+    const rangeValue = (raw: number) => {
+      if (!offStep) return Math.max(min, Math.min(max, raw));
+      if (raw <= min) return min;
+      if (raw >= max) return max;
+      const snapped = safeValue + Math.round((raw - safeValue) / step) * step;
+      return Math.max(min, Math.min(max, Number(snapped.toFixed(10))));
+    };
 
     return (
       <div className={`space-y-2 ${disabled ? 'opacity-50 pointer-events-none' : ''}`}
@@ -2437,7 +2470,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                 </svg>
               </button>
             )}
-            <DeferredNumberInput value={safeValue} min={min} max={max} step={step} onChange={onChange} disabled={disabled} suffix={suffix} />
+            <DeferredNumberInput value={safeValue} min={min} max={max} step={step} onChange={onChange} disabled={disabled} suffix={suffix} minimumDecimals={minimumDecimals} />
           </div>
         </div>
         <input
@@ -2445,11 +2478,20 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
             aria-label={label}
             min={min}
             max={max}
-            step={step}
+            step={offStep ? 'any' : step}
             disabled={disabled}
             value={safeValue}
-            onChange={(e) => onChange(Math.max(min, Math.min(max, parseFloat(e.target.value))), false)}
-            onMouseUp={(e) => onChange(Math.max(min, Math.min(max, parseFloat((e.target as HTMLInputElement).value))), true)}
+            onChange={(e) => onChange(rangeValue(parseFloat(e.target.value)), false)}
+            onMouseUp={(e) => onChange(rangeValue(parseFloat((e.target as HTMLInputElement).value)), true)}
+            onKeyDown={(e) => {
+              if (!offStep) return;
+              const direction = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1
+                : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
+              if (direction) {
+                e.preventDefault();
+                onChange(rangeValue(safeValue + direction * step), true);
+              }
+            }}
             className="w-full h-1 bg-slate-800 rounded-lg accent-sky-500 cursor-pointer"
             style={{
               width: '100%',
@@ -3377,7 +3419,32 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                         {activeLayer.abstracts[selectedAbstractIndex].type !== 'fractal' && (activeLayer.abstracts[selectedAbstractIndex].type === 'sine' || activeLayer.abstracts[selectedAbstractIndex].type === 'zigzag') && (
                             <>
                                 {renderSlider(t('Amplitude'), activeLayer.abstracts[selectedAbstractIndex].amplitude, 1, 30, 0.1, (v, c) => updateAbstractConfig({ amplitude: v }, c), "mm", false, 5)}
-                                {renderSlider(t('Frequency'), activeLayer.abstracts[selectedAbstractIndex].frequency, 0.01, 1, 0.01, (v, c) => updateAbstractConfig({ frequency: v }, c), "", false, 0.4)}
+                                {renderSlider(
+                                  t('Frequency'),
+                                  activeLayer.abstracts[selectedAbstractIndex].frequency,
+                                  0.01,
+                                  1,
+                                  activeLayer.abstracts[selectedAbstractIndex].type === 'sine' && fineSineFrequency ? 0.001 : 0.01,
+                                  (v, c) => updateAbstractConfig({ frequency: v }, c),
+                                  "", false, 0.4,
+                                  activeLayer.abstracts[selectedAbstractIndex].type === 'sine' ? (
+                                    <label className="ml-2 flex items-center gap-1 text-[9px] font-bold uppercase text-slate-400 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={fineSineFrequency}
+                                        onChange={(event) => setFineSineFrequency(event.target.checked)}
+                                        className="accent-sky-500"
+                                      />
+                                      {t('Fine control')}
+                                    </label>
+                                  ) : undefined,
+                                  undefined,
+                                  undefined,
+                                  activeLayer.abstracts[selectedAbstractIndex].type === 'sine' &&
+                                    (fineSineFrequency || Math.abs(activeLayer.abstracts[selectedAbstractIndex].frequency * 100 - Math.round(activeLayer.abstracts[selectedAbstractIndex].frequency * 100)) > 1e-8)
+                                    ? 3 : undefined,
+                                  activeLayer.abstracts[selectedAbstractIndex].type === 'sine'
+                                )}
                             </>
                         )}
 
@@ -3418,6 +3485,10 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                 const crystal = crystals[selectedIndex];
                 const update = (updates: Partial<CrystalConfig>, commit = true) =>
                   updateCrystals(crystals.map((item, index) => index === selectedIndex ? { ...item, ...updates } : item), commit);
+                const center = crystal ? crystal.center ?? getDefaultCrystalCenter(crystal) : null;
+                const updateCenter = (updates: Partial<CrystalCenterConfig>, commit = true) => {
+                  if (center) update({ center: { ...center, ...updates } }, commit);
+                };
                 const zones: Array<{ value: CrystalGrowthZone; label: string }> = [
                   { value: 'even', label: 'Even' },
                   { value: 'inner', label: 'Inner' },
@@ -3464,10 +3535,27 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                       <span className={settingsHeaderDotClass} />
                       <span className={settingsHeaderLabelClass}>{t('Crystal Settings')}</span>
                     </div>
-                    {renderSlider(t('Crystal Radius'), crystal.radius, 40, 100, 1, (radius, commit) => update({ radius }, commit), 'mm', false, 60)}
+                    {renderSlider(t('Crystal Radius'), crystal.radius, 40, 100, 1, (radius, commit) => update({
+                      radius,
+                      ...(crystal.armInnerRadius !== undefined && crystal.armInnerRadius >= radius
+                        ? { armInnerRadius: Math.max(0, radius - 0.1) } : {}),
+                    }, commit), 'mm', false, 60)}
+                    {crystal.preset !== 'plate' && <>
+                      {renderSlider(t('Arm Inner Radius'), crystal.armInnerRadius ?? getDefaultCrystalCenter(crystal).outerRadius, 0, crystal.radius - 0.1, 0.1, (armInnerRadius, commit) => update({ armInnerRadius }, commit), 'mm', false, getDefaultCrystalCenter(crystal).outerRadius)}
+                      <InfoTooltip label={t('Arm Connection')} description={t('Extend adds a stem to the center; limit caps the arm start at the center edge.')} />
+                      <div className="grid grid-cols-2 gap-1">
+                        {(['stem', 'limit'] as const).map(mode => (
+                          <button key={mode} type="button" aria-pressed={(crystal.armConnection ?? 'stem') === mode}
+                            className={(crystal.armConnection ?? 'stem') === mode ? btnActive : btnInactive}
+                            onClick={() => update({ armConnection: mode })}>
+                            {t(mode === 'stem' ? 'Extend to center' : 'Limit to center')}
+                          </button>
+                        ))}
+                      </div>
+                    </>}
                     {renderSlider(t('Crystal Arms'), crystal.armCount ?? 6, 3, 12, 1, (armCount, commit) => update({ armCount: Math.round(armCount) }, commit), '', false, 6)}
                     {renderSlider(t('Arm Width'), crystal.armWidth ?? Math.max(crystal.minWidth, crystal.radius * 0.055), 0.6, 15, 0.1, (armWidth, commit) => update({ armWidth }, commit), 'mm', false, 3.3)}
-                    {renderSlider(t('Center Size'), crystal.centerSize ?? 17, 1, 45, 1, (centerSize, commit) => update({ centerSize }, commit), '%', false, 17)}
+                    {!crystal.center && renderSlider(t('Center Size'), crystal.centerSize ?? 17, 1, 45, 1, (centerSize, commit) => update({ centerSize }, commit), '%', false, 17)}
                     {crystal.preset !== 'plate' && (
                       <div className="flex items-center justify-between">
                         <InfoTooltip label={t('Rounded Tips')} description={getDescription('Crystal Rounded Tips', t)} />
@@ -3481,6 +3569,11 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                     {renderSlider(t('Branch Width'), crystal.branchWidth ?? crystal.minWidth, 0.6, 8, 0.1, (branchWidth, commit) => update({ branchWidth }, commit), 'mm', false, 1.2)}
                     {renderSlider(t('Minimum Branch Width'), crystal.minWidth, 0.6, 3, 0.1, (minWidth, commit) => update({ minWidth }, commit), 'mm', false, 1.2)}
                     {renderSlider(t('Branch Pairs'), crystal.branchCount, 2, 5, 1, (branchCount, commit) => update({ branchCount: Math.round(branchCount) }, commit), '', false, crystal.preset === 'fern' ? 5 : 3)}
+                    {crystal.preset !== 'plate' && <>
+                      {renderSlider(t('Primary Branch Angle'), crystal.branchAngle ?? 60, 20, 85, 1, (branchAngle, commit) => update({ branchAngle }, commit), '°', false, 60)}
+                      {renderSlider(t('Primary Branch Length'), crystal.branchLength ?? 100, 0, 300, 5, (branchLength, commit) => update({ branchLength }, commit), '%', false, 100)}
+                      <p className="text-xs text-slate-400">{t('Branch lengths are limited where they would cross neighboring arms or the outer radius.')}</p>
+                    </>}
                     <InfoTooltip label={t('Growth Zone')} description={getDescription('Growth Zone', t)} />
                     <div className="grid grid-cols-3 gap-1">
                       {zones.map(({ value, label }) => (
@@ -3520,6 +3613,49 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                         {renderSlider(t('Edge Notches'), crystal.edgeNotches ?? 0, 0, 60, 1, (edgeNotches, commit) => update({ edgeNotches }, commit), '%', false, 8)}
                       </>
                     )}
+                    {center && <>
+                      <div className={settingsHeaderClass}>
+                        <span className={settingsHeaderDotClass} />
+                        <span className={settingsHeaderLabelClass}>{t('Crystal Center')}</span>
+                      </div>
+                      <InfoTooltip label={t('Center Shape')} description={t('Choose the original center or a hub-style center.')} />
+                      <div className="grid grid-cols-4 gap-1">
+                        <button type="button" aria-pressed={!crystal.center}
+                          className={!crystal.center ? btnActive : btnInactive}
+                          onClick={() => update({ center: undefined })}>{t('Original')}</button>
+                        {(['circle', 'polygon', 'star'] as const).map(shape => (
+                          <button key={shape} type="button" aria-pressed={!!crystal.center && center.shape === shape}
+                            className={crystal.center && center.shape === shape ? btnActive : btnInactive}
+                            onClick={() => updateCenter({ shape })}>{t(shape)}</button>
+                        ))}
+                      </div>
+                      {renderSlider(t('Center Outer Radius'), center.outerRadius, 1, 200, 0.1, (outerRadius, commit) => updateCenter({
+                        outerRadius, wallThickness: Math.min(center.wallThickness, outerRadius),
+                      }, commit), 'mm', false, getDefaultCrystalCenter(crystal).outerRadius)}
+                      <div className="flex items-center justify-between">
+                        <InfoTooltip label={t('Hollow Center')} description={t('Cut an opening through the crystal center.')} />
+                        <Toggle label={center.hollow ? t('ON') : t('OFF')} ariaLabel={t('Hollow Center')} checked={center.hollow}
+                          onChange={(hollow) => updateCenter({ hollow })} />
+                      </div>
+                      {center.hollow && <>
+                        {renderSlider(t('Center Inner Radius'), Math.max(0, center.outerRadius - center.wallThickness), 0, Math.max(0, center.outerRadius - 0.1), 0.1,
+                          (innerRadius, commit) => updateCenter({ wallThickness: Math.max(0.1, center.outerRadius - innerRadius) }, commit), 'mm')}
+                        {renderSlider(t('Center Wall Thickness'), center.wallThickness, 0.1, Math.min(200, center.outerRadius), 0.1,
+                          (wallThickness, commit) => updateCenter({ wallThickness }, commit), 'mm')}
+                      </>}
+                      {center.shape !== 'circle' && renderSlider(t('Hub Sides'), center.sides, 3, 24, 1, (sides, commit) => updateCenter({ sides: Math.round(sides) }, commit), '', false, 6)}
+                      {center.shape === 'star' && renderSlider(t('Star Ratio'), center.starRatio, 0.1, 0.9, 0.05, (starRatio, commit) => updateCenter({ starRatio }, commit), '', false, 0.5)}
+                      {renderSlider(t('Rotation'), center.rotationOffset, -180, 180, 1, (rotationOffset, commit) => updateCenter({ rotationOffset }, commit), '°', false, 0)}
+                      <div className="flex items-center justify-between">
+                        <InfoTooltip label={t('Oscillation')} description={getDescription('Oscillation', t)} />
+                        <Toggle label={center.oscillationEnabled ? t('ON') : t('OFF')} ariaLabel={t('Center Oscillation')} checked={center.oscillationEnabled}
+                          onChange={(oscillationEnabled) => updateCenter({ oscillationEnabled })} />
+                      </div>
+                      {center.oscillationEnabled && <>
+                        {renderSlider(t('Center Oscillation Amplitude'), center.oscillationAmplitude, 0, 100, 0.1, (oscillationAmplitude, commit) => updateCenter({ oscillationAmplitude }, commit), 'mm', false, 5)}
+                        {renderSlider(t('Center Oscillation Frequency'), center.oscillationFrequency, 0.1, 24, 0.1, (oscillationFrequency, commit) => updateCenter({ oscillationFrequency }, commit), '', false, 6)}
+                      </>}
+                    </>}
                         <div className={settingsHeaderClass}>
                           <span className={settingsHeaderDotClass} />
                           <span className={settingsHeaderLabelClass}>{t('Crystal Variation')}</span>

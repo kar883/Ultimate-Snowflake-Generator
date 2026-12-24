@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import ClipperLib from 'clipper-lib';
-import type { CrystalConfig, CrystalPreset, LayerConfig } from '../types';
+import type { CrystalCenterConfig, CrystalConfig, CrystalPreset, HubConfig, LayerConfig } from '../types';
 import { simplifyStraightSegments } from './simplifyStraightSegments';
+import { getHubOutlinePoints } from './hubGeometry';
 
 export const createCrystalPreset = (preset: CrystalPreset): CrystalConfig => ({
   enabled: true,
@@ -26,6 +27,24 @@ export const createCrystalPreset = (preset: CrystalPreset): CrystalConfig => ({
   roundedTips: false,
 });
 
+export const getDefaultCrystalCenter = (crystal: CrystalConfig): CrystalCenterConfig => {
+  const armAngle = 2 * Math.PI / (crystal.armCount ?? 6);
+  const width = Math.max(crystal.minWidth, crystal.branchWidth ?? crystal.minWidth);
+  const stemWidth = Math.max(crystal.minWidth, crystal.armWidth ?? crystal.radius * 0.055);
+  return {
+    shape: 'circle',
+    sides: 6,
+    outerRadius: Math.max(crystal.radius * (crystal.centerSize ?? 17) / 100, width * 2, stemWidth / (2 * Math.tan(armAngle / 2)) * 1.02),
+    hollow: false,
+    wallThickness: 1.2,
+    starRatio: 0.5,
+    rotationOffset: 0,
+    oscillationEnabled: false,
+    oscillationAmplitude: 5,
+    oscillationFrequency: 6,
+  };
+};
+
 export const validateCrystalConfig = (crystal: CrystalConfig): void => {
   if (!crystal || typeof crystal !== 'object'
     || typeof crystal.enabled !== 'boolean'
@@ -40,6 +59,21 @@ export const validateCrystalConfig = (crystal: CrystalConfig): void => {
     || (crystal.armWidth !== undefined && (!Number.isFinite(crystal.armWidth) || crystal.armWidth < 0.6 || crystal.armWidth > 15))
     || (crystal.branchWidth !== undefined && (!Number.isFinite(crystal.branchWidth) || crystal.branchWidth < 0.6 || crystal.branchWidth > 8))
     || (crystal.centerSize !== undefined && (!Number.isFinite(crystal.centerSize) || crystal.centerSize < 1 || crystal.centerSize > 45))
+    || (crystal.armInnerRadius !== undefined && (!Number.isFinite(crystal.armInnerRadius) || crystal.armInnerRadius < 0 || crystal.armInnerRadius >= crystal.radius))
+    || (crystal.armConnection !== undefined && !['stem', 'limit'].includes(crystal.armConnection))
+    || (crystal.branchAngle !== undefined && (!Number.isFinite(crystal.branchAngle) || crystal.branchAngle < 20 || crystal.branchAngle > 85))
+    || (crystal.branchLength !== undefined && (!Number.isFinite(crystal.branchLength) || crystal.branchLength < 0 || crystal.branchLength > 300))
+    || (crystal.center !== undefined && (!crystal.center || typeof crystal.center !== 'object'
+      || !['circle', 'polygon', 'star'].includes(crystal.center.shape)
+      || !Number.isInteger(crystal.center.sides) || crystal.center.sides < 3 || crystal.center.sides > 24
+      || !Number.isFinite(crystal.center.outerRadius) || crystal.center.outerRadius < 0.1 || crystal.center.outerRadius > 200
+      || typeof crystal.center.hollow !== 'boolean'
+      || !Number.isFinite(crystal.center.wallThickness) || crystal.center.wallThickness < 0.1 || crystal.center.wallThickness > 200
+      || !Number.isFinite(crystal.center.starRatio) || crystal.center.starRatio < 0.1 || crystal.center.starRatio > 0.9
+      || !Number.isFinite(crystal.center.rotationOffset) || crystal.center.rotationOffset < -180 || crystal.center.rotationOffset > 180
+      || typeof crystal.center.oscillationEnabled !== 'boolean'
+      || !Number.isFinite(crystal.center.oscillationAmplitude) || crystal.center.oscillationAmplitude < 0 || crystal.center.oscillationAmplitude > 100
+      || !Number.isFinite(crystal.center.oscillationFrequency) || crystal.center.oscillationFrequency < 0.1 || crystal.center.oscillationFrequency > 24))
     || (crystal.sectorDepth !== undefined && (!Number.isFinite(crystal.sectorDepth) || crystal.sectorDepth < 0 || crystal.sectorDepth > 85))
     || (crystal.edgeNotches !== undefined && (!Number.isFinite(crystal.edgeNotches) || crystal.edgeNotches < 0 || crystal.edgeNotches > 60))
     || (crystal.secondaryCount !== undefined && (!Number.isInteger(crystal.secondaryCount) || crystal.secondaryCount < 0 || crystal.secondaryCount > 5))
@@ -73,10 +107,12 @@ export const randomizeCrystalSettings = (crystal: CrystalConfig, seed: number): 
   const integer = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
   const tenths = (min: number, max: number) => integer(min * 10, max * 10) / 10;
   const growthZones: CrystalConfig['growthZone'][] = ['even', 'inner', 'outer'];
+  const radius = integer(40, 100);
   return {
     ...crystal,
     seed,
-    radius: integer(40, 100),
+    radius,
+    ...(crystal.armInnerRadius !== undefined ? { armInnerRadius: Math.min(crystal.armInnerRadius, radius - 0.1) } : {}),
     armCount: integer(3, 12),
     armWidth: tenths(0.6, 15),
     branchWidth: tenths(0.6, 3),
@@ -98,6 +134,54 @@ export const randomizeCrystalSettings = (crystal: CrystalConfig, seed: number): 
 };
 
 type Point = [number, number];
+
+const centerOutline = (center: CrystalCenterConfig, radius: number): Point[] => {
+  const hub: HubConfig = { ...center, id: 'crystal-center', enabled: true };
+  const rotation = center.rotationOffset * Math.PI / 180;
+  const cosine = Math.cos(rotation), sine = Math.sin(rotation);
+  return getHubOutlinePoints(hub, radius, 128).map(({ x, y }) => [
+    x * cosine - y * sine,
+    x * sine + y * cosine,
+  ]);
+};
+
+const radialBoundary = (outline: Point[], angle: number): number => {
+  const dx = Math.cos(angle), dy = Math.sin(angle);
+  let nearest = Infinity;
+  for (let index = 0; index < outline.length; index++) {
+    const [x, y] = outline[index];
+    const [nextX, nextY] = outline[(index + 1) % outline.length];
+    const sx = nextX - x, sy = nextY - y;
+    const denominator = dx * sy - dy * sx;
+    if (Math.abs(denominator) < 1e-10) continue;
+    const distance = (x * sy - y * sx) / denominator;
+    const segment = (x * dy - y * dx) / denominator;
+    if (distance >= 0 && segment >= -1e-9 && segment <= 1 + 1e-9) nearest = Math.min(nearest, distance);
+  }
+  if (!Number.isFinite(nearest)) throw new Error('Unable to find the crystal center boundary');
+  return nearest;
+};
+
+const combineCrystalPolygons = (outlines: Point[][], hole?: Point[]): Point[][] => {
+  const scale = 100000;
+  const asPath = (polygon: Point[]) => {
+    const path = polygon.map(([x, y]) => ({ X: Math.round(x * scale), Y: Math.round(y * scale) }));
+    if (!ClipperLib.Clipper.Orientation(path)) path.reverse();
+    return path;
+  };
+  const clipper = new ClipperLib.Clipper();
+  const solution = new ClipperLib.PolyTree();
+  if (!clipper.AddPaths(outlines.map(asPath), ClipperLib.PolyType.ptSubject, true)
+    || (hole && !clipper.AddPath(asPath(hole), ClipperLib.PolyType.ptClip, true))
+    || !clipper.Execute(hole ? ClipperLib.ClipType.ctDifference : ClipperLib.ClipType.ctUnion, solution,
+      ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero)) {
+    throw new Error('Unable to combine crystal center and arms');
+  }
+  const polygons = ClipperLib.JS.PolyTreeToExPolygons(solution);
+  if (polygons.length !== 1) throw new Error('Crystal center and arms are not connected');
+  return [polygons[0].outer, ...polygons[0].holes]
+    .map(contour => contour.map(({ X, Y }) => [X / scale, Y / scale]));
+};
 
 const tipPoints = (from: Point, to: Point, direction: Point, length: number, rounded: boolean, before?: Point, after?: Point): Point[] => {
   if (!rounded) return [from, to];
@@ -140,28 +224,60 @@ export const createCrystalContours = (crystal: CrystalConfig, globalBoldness = 0
   const roundedTips = crystal.roundedTips ?? false;
   const secondaryEnabled = crystal.secondaryEnabled ?? crystal.preset === 'fern';
   const stemWidth = Math.max(crystal.minWidth, crystal.armWidth ?? radius * 0.055) + boldness;
-  const root = Math.max(radius * (crystal.centerSize ?? 17) / 100, width * 2, stemWidth / (2 * Math.tan(armAngle / 2)) * 1.02);
+  const legacyRoot = Math.max(radius * (crystal.centerSize ?? 17) / 100, width * 2, stemWidth / (2 * Math.tan(armAngle / 2)) * 1.02);
+  const separateCenter = crystal.center !== undefined || crystal.armInnerRadius !== undefined || crystal.armConnection === 'limit'
+    || (crystal.branchAngle !== undefined && crystal.branchAngle !== 60)
+    || (crystal.branchLength !== undefined && crystal.branchLength !== 100);
+  const legacyCenter: Point[] = [];
+  for (let arm = 0; arm < armCount; arm++) {
+    const angle = arm * armAngle;
+    for (const y of [-stemWidth / 2, stemWidth / 2]) {
+      legacyCenter.push([legacyRoot * Math.cos(angle) - y * Math.sin(angle), legacyRoot * Math.sin(angle) + y * Math.cos(angle)]);
+    }
+  }
+  const center = crystal.center;
+  const centerPoints = center
+    ? centerOutline(center, center.outerRadius + (center.hollow ? 0 : boldness / 2))
+    : legacyCenter;
+  const centerInnerRadius = center?.hollow ? center.outerRadius - center.wallThickness - boldness : 0;
+  const centerHole = center && centerInnerRadius > 0.0001 ? centerOutline(center, centerInnerRadius) : undefined;
+  const centerLimit = crystal.armConnection === 'limit'
+    ? Math.max(0, Math.min(...Array.from({ length: armCount }, (_, arm) => radialBoundary(centerPoints, arm * armAngle))) - 0.0001)
+    : Infinity;
+  const root = separateCenter
+    ? Math.max(0, Math.min(crystal.armInnerRadius ?? legacyRoot, centerLimit, radius - 0.1))
+    : legacyRoot;
   const tipWidth = Math.max(width, stemWidth * 0.6);
   const stemHalf = (x: number) => (stemWidth + (tipWidth - stemWidth) * Math.max(0, Math.min(1, (x - root) / (radius - root)))) / 2;
   const start = Math.max(root + width * 1.3, radius * 0.3);
   const end = radius - Math.max(width * 2, radius * 0.18);
   const span = Math.max(0, end - start);
-  const count = end < start ? 0 : Math.min(crystal.branchCount, Math.floor(span / (width * 1.9)) + 1);
+  const primaryAngle = (crystal.branchAngle ?? 60) * Math.PI / 180;
+  const primaryLength = crystal.branchLength ?? 100;
+  const legacyAngle = (crystal.branchAngle ?? 60) === 60;
+  const axisX = legacyAngle ? 0.5 : Math.cos(primaryAngle);
+  const axisY = legacyAngle ? Math.sqrt(3) / 2 : Math.sin(primaryAngle);
+  const branchSpacing = crystal.branchAngle === undefined || crystal.branchAngle === 60
+    ? width * 1.9
+    : Math.max(width * 1.9, width * 1.175 / axisY * 1.02);
+  const count = end < start ? 0 : Math.min(crystal.branchCount, Math.floor(span / branchSpacing) + 1);
   const random = createSeededRandom(crystal.seed);
   const points: Point[] = [];
   const offshootPolygons: Point[][] = [];
+  const armPolygons: Point[][] = [];
 
   if (crystal.preset === 'plate') {
     const plateRadius = radius + boldness / 2;
     const sectorDepth = (crystal.sectorDepth ?? 0) / 100;
     const notchDepth = (crystal.edgeNotches ?? 0) / 100;
     if (sectorDepth === 0 && notchDepth === 0) {
-      return [Array.from({ length: armCount }, (_, index) => {
+      const plate: Point[] = Array.from({ length: armCount }, (_, index) => {
         const angle = index * armAngle;
         return [Math.cos(angle) * plateRadius, Math.sin(angle) * plateRadius];
-      })];
+      });
+      return center ? combineCrystalPolygons([plate, centerPoints], centerHole) : [plate];
     }
-    const center = Math.min(root, plateRadius * 0.9);
+    const plateCenter = Math.min(root, plateRadius * 0.9);
     const halfAngle = armAngle / 2;
     const tipAngle = Math.min(halfAngle * 0.35, Math.atan2(stemWidth / 2, plateRadius));
     const spacing = (halfAngle - tipAngle) / (crystal.branchCount + 1);
@@ -171,7 +287,7 @@ export const createCrystalContours = (crystal: CrystalConfig, globalBoldness = 0
       const addPoint = (angle: number, notch: number, variation: number) => {
         const boundary = plateRadius * Math.cos(halfAngle) / Math.cos(angle - halfAngle);
         const sector = Math.sin(Math.PI * angle / armAngle);
-        const r = Math.max(center, boundary - (boundary - center) * Math.min(0.95, sectorDepth * sector + notch * variation));
+        const r = Math.max(plateCenter, boundary - (boundary - plateCenter) * Math.min(0.95, sectorDepth * sector + notch * variation));
         points.push([r * Math.cos(baseAngle + angle), r * Math.sin(baseAngle + angle)]);
       };
       addPoint(0, 0, 1);
@@ -192,7 +308,7 @@ export const createCrystalContours = (crystal: CrystalConfig, globalBoldness = 0
       }
       addPoint(armAngle - tipAngle, 0, 1);
     }
-    return [points];
+    return center ? combineCrystalPolygons([points, centerPoints], centerHole) : [points];
   }
 
   const sectorSlope = Math.tan(armAngle / 2) * (0.43 / Math.tan(Math.PI / 6));
@@ -208,28 +324,29 @@ export const createCrystalContours = (crystal: CrystalConfig, globalBoldness = 0
       const growthFactor = crystal.growthZone === 'inner' ? 1.65 - position * 1.3
         : crystal.growthZone === 'outer' ? 0.35 + position * 1.3 : 1;
       const branchWidth = Math.max(width, width * (0.8 + zone * 0.3));
-      const baseHalfWidth = branchWidth / Math.sqrt(3) * 1.02;
+      const baseHalfWidth = branchWidth / (2 * axisY) * 1.02;
+      const sectorDenominator = axisY - sectorSlope * axisX;
       const maximum = Math.max(0, Math.min(
-        (sectorSlope * x - half - branchWidth * 0.5) / (Math.sqrt(3) / 2 - sectorSlope / 2),
-        (radius - x - branchWidth) * 2,
+        sectorDenominator > 1e-8 ? (sectorSlope * x - half - branchWidth * 0.5) / sectorDenominator : Infinity,
+        (radius - x - branchWidth) / axisX,
       ));
       const baseLength = Math.min(maximum, radius * (crystal.preset === 'fern' ? 0.35 : 0.27)) * growthFactor;
       for (const [side, target] of [[1, upper], [-1, lower]] as const) {
         const variation = 1 + (random() * 2 - 1) * crystal.variation / 100;
-        const length = Math.min(maximum, baseLength * variation);
+        const variedLength = baseLength * variation;
+        const length = Math.min(maximum, primaryLength === 100 ? variedLength : variedLength * primaryLength / 100);
         if (length <= branchWidth * 0.4) continue;
-        const tipX = x + length / 2;
-        const tipY = half + length * Math.sqrt(3) / 2;
-        const outerX = tipX + branchWidth * Math.sqrt(3) / 4;
-        const outerY = tipY - branchWidth / 4;
+        const tipX = x + length * axisX;
+        const tipY = half + (legacyAngle ? length * Math.sqrt(3) / 2 : length * axisY);
+        const outerX = tipX + branchWidth * axisY / 2;
+        const outerY = tipY - branchWidth * axisX / 2;
         const baseX = x + baseHalfWidth;
         const baseY = stemHalf(baseX);
         const innerBaseX = x - baseHalfWidth;
         const innerBaseY = stemHalf(innerBaseX);
-        const innerTipX = tipX - branchWidth * Math.sqrt(3) / 4;
-        const innerTipY = tipY + branchWidth / 4;
+        const innerTipX = tipX - branchWidth * axisY / 2;
+        const innerTipY = tipY + branchWidth * axisX / 2;
         if (secondaryEnabled && crystal.secondaryBothSides) {
-          const axisX = 0.5, axisY = Math.sqrt(3) / 2;
           const normalX = axisY, normalY = -axisX;
           const stemSlope = (tipWidth - stemWidth) / (2 * (radius - root));
           const distanceToStem = (px: number, py: number) =>
@@ -290,7 +407,7 @@ export const createCrystalContours = (crystal: CrystalConfig, globalBoldness = 0
         if (secondaryEnabled) {
           // Keep the offshoots inside the gap to the next primary branch.
           const gap = count > 1
-            ? span / (count - 1) - 2 * width * 1.175 / Math.sqrt(3) * 1.02
+            ? span / (count - 1) - 2 * width * 1.175 / (2 * axisY) * 1.02
             : radius - x;
           const lengthPercent = crystal.secondaryLength ?? 100;
           const extension = Math.min(gap * 0.65, length * 0.38) * lengthPercent / 100;
@@ -342,11 +459,11 @@ export const createCrystalContours = (crystal: CrystalConfig, globalBoldness = 0
           }
           if (roundedTips) {
             const from = target[tipIndex], to = target[tipIndex + 1];
-            target.splice(tipIndex, 2, ...tipPoints(from, to, [0.5, side * Math.sqrt(3) / 2], length, true,
+            target.splice(tipIndex, 2, ...tipPoints(from, to, [axisX, side * axisY], length, true,
               target[tipIndex - 1], target[tipIndex + 2] ?? [baseX, side * baseY]));
           }
         } else {
-          target.push(...tipPoints([innerTipX, side * innerTipY], [outerX, side * outerY], [0.5, side * Math.sqrt(3) / 2], length, roundedTips,
+          target.push(...tipPoints([innerTipX, side * innerTipY], [outerX, side * outerY], [axisX, side * axisY], length, roundedTips,
             target[target.length - 1], [baseX, side * baseY]));
         }
         target.push([baseX, side * baseY]);
@@ -357,10 +474,21 @@ export const createCrystalContours = (crystal: CrystalConfig, globalBoldness = 0
     const angle = arm * armAngle;
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
-    [...lower, ...armTip, ...upper.reverse()].forEach(([x, y]) => {
-      points.push([x * cosine - y * sine, x * sine + y * cosine]);
-    });
+    const rotate = ([x, y]: Point): Point => [x * cosine - y * sine, x * sine + y * cosine];
+    const armOutline = [...lower, ...armTip, ...upper.reverse()].map(rotate);
+    points.push(...armOutline);
+    if (separateCenter) {
+      armPolygons.push(armOutline);
+      const overlapX = Math.min(radius, root + 0.01);
+      const connectorHalfWidth = Math.min(stemWidth / 2, stemHalf(overlapX));
+      const connector: Point[] = [
+        [0, -connectorHalfWidth], [overlapX, -connectorHalfWidth],
+        [overlapX, connectorHalfWidth], [0, connectorHalfWidth],
+      ];
+      armPolygons.push(connector.map(rotate));
+    }
   }
+  if (separateCenter) return combineCrystalPolygons([centerPoints, ...armPolygons, ...offshootPolygons], centerHole);
   if (!offshootPolygons.length) return [points];
   // Integer coordinates keep coincident branch intersections stable to 0.00001 mm.
   const scale = 100000;
