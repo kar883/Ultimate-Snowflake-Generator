@@ -1,12 +1,17 @@
 import { expect, test, type Page } from '@playwright/test';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as THREE from 'three';
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import opentype from 'opentype.js';
+import { CURSIVE_FONTS, FONT_TTF_URLS } from '../src/constants';
 import { offsetBoldShapes } from '../src/utils/boldShapes';
 import { BoundedResourceCache, geometryByteSize, makeUnderlineKey, modelCache3D } from '../src/geometryCache';
 import { ImprovedSlotCutCache } from '../src/improvedSlotCache';
 import { createDefaultAbstract, createDefaultConfig, createDefaultTextGroup } from '../src/defaults';
 import { createCappedUnderline } from '../src/utils/underlineGeometry';
+import { getAbstractPreviewOutline } from '../src/utils/abstractPreview';
 import { getPositionTopologyReport } from '../src/surgicalSlotRepair';
 
 async function exportStlBounds(page: Page, shortcut: string) {
@@ -29,6 +34,19 @@ async function exportStlBounds(page: Page, shortcut: string) {
   }
   return { minX, maxX };
 }
+
+test('bundled cursive fonts are selectable and load with their embedded family names', () => {
+  const families = ['Ballet', 'Hurricane', 'Italianno', 'Mea Culpa', 'MonteCarlo', 'Stalemate'];
+  for (const family of families) {
+    expect(CURSIVE_FONTS).toContainEqual({ name: family, family });
+    const url = FONT_TTF_URLS[family];
+    expect(url).toMatch(/^\.\/fonts\//);
+    const fontPath = path.resolve(process.cwd(), 'public', url.replace(/^\.\//, ''));
+    const font = opentype.loadSync(fontPath);
+    expect(font.names.fontFamily.en).toBe(family);
+    expect(fs.existsSync(path.join(path.dirname(fontPath), 'OFL.txt'))).toBe(true);
+  }
+});
 
 test('geometry caches evict least-recently-used entries and dispose cleared models', () => {
   const disposed: string[] = [];
@@ -102,6 +120,111 @@ test('boldness expands the outline and contracts holes without adding an edge pr
   expect([...heights].sort()).toEqual([0, 3]);
   geometry.dispose();
 });
+
+test('abstract preview outline matches the bolded profile while keeping bevel inside its outline', () => {
+  const config = createDefaultConfig();
+  config.globalStrokeWeight = 2;
+  config.bevelEnabled = true;
+  config.bevelAmount = 0.4;
+  config.extrusionDepth = 3;
+
+  expect(getAbstractPreviewOutline(1, config)).toEqual({
+    profileThickness: 3,
+    outlineStrokeWidth: 2,
+  });
+
+  const [boldProfile] = offsetBoldShapes([
+    new THREE.Shape([
+      new THREE.Vector2(0, -1.5),
+      new THREE.Vector2(10, -1.5),
+      new THREE.Vector2(10, 1.5),
+      new THREE.Vector2(0, 1.5),
+    ]),
+  ], config.globalStrokeWeight, 24);
+  const bounds = new THREE.Box2().setFromPoints(boldProfile.getPoints());
+  expect(bounds.min.x).toBeCloseTo(-getAbstractPreviewOutline(1, config).outlineStrokeWidth / 2, 3);
+  expect(bounds.max.x).toBeCloseTo(10 + getAbstractPreviewOutline(1, config).outlineStrokeWidth / 2, 3);
+
+  config.bevelEnabled = false;
+  expect(getAbstractPreviewOutline(1, config)).toEqual({
+    profileThickness: 3,
+    outlineStrokeWidth: 2,
+  });
+});
+
+test('beveled abstract intersections produce one clean extruded outline', async ({ page }) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const manifoldPath = '/src/manifoldCSG.ts';
+    const threePath = '/node_modules/three/build/three.module.js';
+    const { manifoldUnionAndExtrudeShapeInstances, manifoldSliceGeometry } = await import(manifoldPath);
+    const THREE = await import(threePath);
+    const horizontal = new THREE.Shape([
+      new THREE.Vector2(0, -1.5),
+      new THREE.Vector2(10, -1.5),
+      new THREE.Vector2(10, 1.5),
+      new THREE.Vector2(0, 1.5),
+    ]);
+    const vertical = new THREE.Shape([
+      new THREE.Vector2(3.5, -5),
+      new THREE.Vector2(6.5, -5),
+      new THREE.Vector2(6.5, 5),
+      new THREE.Vector2(3.5, 5),
+    ]);
+    const geometry = await manifoldUnionAndExtrudeShapeInstances(
+      [{ shape: horizontal }, { shape: vertical }],
+      3,
+      12,
+      { bevelEnabled: true, bevelSize: 0.4, bevelSegments: 3 },
+    );
+    geometry.computeBoundingBox();
+    const sections = await manifoldSliceGeometry(geometry, 0);
+    const bounds = geometry.boundingBox!;
+    geometry.dispose();
+    return {
+      sectionCount: sections.length,
+      minX: bounds.min.x,
+      maxX: bounds.max.x,
+      minY: bounds.min.y,
+      maxY: bounds.max.y,
+    };
+  });
+  expect(result.sectionCount).toBe(1);
+  expect(result.minX).toBeCloseTo(0, 3);
+  expect(result.maxX).toBeCloseTo(10, 3);
+  expect(result.minY).toBeCloseTo(-5, 3);
+  expect(result.maxY).toBeCloseTo(5, 3);
+});
+
+for (const bevelEnabled of [false, true]) {
+  test(`abstracts and underlines export together with bevel ${bevelEnabled ? 'on' : 'off'}`, async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.addInitScript(() => localStorage.setItem('snowflake_tutorial_disabled', '1'));
+    await page.goto('/');
+    const config = createDefaultConfig();
+    Object.assign(config, { slotEnabled: false, bevelEnabled, quality: 'low', syncAllLayers: false });
+    config.layers.forEach((layer, index) => { layer.enabled = index === 0; });
+    const group = createDefaultTextGroup('', 0, 20, 40);
+    Object.assign(group, { arms: 1, fontFamily: 'Unavailable test font' });
+    group.underline = { ...group.underline, enabled: true, length: 10, yOffset: -5 };
+    const layer = config.layers[0];
+    layer.primary = group;
+    layer.textGroups = [group];
+    layer.abstracts = [{
+      ...createDefaultAbstract('line-test', 'line'),
+      enabled: true, arms: 1, innerRadius: 5, outerRadius: 15,
+    }];
+    await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+      name: 'abstract-and-underline.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)),
+    });
+    await expect(page.getByText('Project loaded successfully!')).toBeVisible();
+    const { minX, maxX } = await exportStlBounds(page, 'Control+e');
+    expect(minX).toBeGreaterThan(3);
+    expect(minX).toBeLessThan(6);
+    expect(maxX).toBeGreaterThan(49);
+    expect(maxX).toBeLessThan(52);
+  });
+}
 
 test('capped underlines form closed solids with adjustable arms and collapsed gaps', () => {
   const group = createDefaultTextGroup('Test', 0, 20, 10);

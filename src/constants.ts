@@ -18,6 +18,12 @@ export const CURSIVE_FONTS: FontOption[] = [
   { name: 'Rochester', family: 'Rochester' },
   { name: 'Sacramento', family: 'Sacramento' },
   { name: 'Windsong', family: 'Windsong' },
+  { name: 'Ballet', family: 'Ballet' },
+  { name: 'Hurricane', family: 'Hurricane' },
+  { name: 'Italianno', family: 'Italianno' },
+  { name: 'Mea Culpa', family: 'Mea Culpa' },
+  { name: 'MonteCarlo', family: 'MonteCarlo' },
+  { name: 'Stalemate', family: 'Stalemate' },
 ];
 
 export const FONT_TTF_URLS: Record<string, string> = {
@@ -39,6 +45,12 @@ export const FONT_TTF_URLS: Record<string, string> = {
   'Rochester': 'https://cdn.jsdelivr.net/gh/google/fonts@main/apache/rochester/Rochester-Regular.ttf',
   'Sacramento': 'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/sacramento/Sacramento-Regular.ttf',
   'Windsong': 'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/windsong/WindSong-Regular.ttf',
+  'Ballet': './fonts/Ballet/Ballet-Regular-VariableFont_opsz.ttf',
+  'Hurricane': './fonts/Hurricane/Hurricane-Regular.ttf',
+  'Italianno': './fonts/Italianno/Italianno-Regular.ttf',
+  'Mea Culpa': './fonts/MeaCulpa/MeaCulpa-Regular.ttf',
+  'MonteCarlo': './fonts/MonteCarlo/MonteCarlo-Regular.ttf',
+  'Stalemate': './fonts/Stalemate/Stalemate-Regular.ttf',
 };
 
 export const MM_TO_PX = 3.7795275591;

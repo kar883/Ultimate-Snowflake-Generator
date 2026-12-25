@@ -4,6 +4,7 @@ import { SnowflakeConfig, LayerConfig, TextGroupConfig, HubConfig, AbstractConfi
 import { FONT_TTF_URLS } from '../constants';
 import { getHubOutlinePoints } from '../utils/hubGeometry';
 import { createCrystalContours, getLayerCrystals } from '../utils/crystalGeometry';
+import { getAbstractPreviewOutline } from '../utils/abstractPreview';
 import type { SlotStrengthWarning } from '../utils/slotStrength';
 import opentype from 'opentype.js';
 import { InfoTooltip } from './Tooltip';
@@ -634,6 +635,7 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
   const renderAbstracts = (abstracts: AbstractConfig[], color: string) => {
       // ... (same as before)
       return abstracts.filter(a => a.enabled).map((abs, idx) => {
+          const { profileThickness, outlineStrokeWidth } = getAbstractPreviewOutline(abs.thickness, config);
           // ... Fractal logic ...
           const polygons: string[] = [];
           const rng = seededRandom(abs.randomSeed || 1234);
@@ -704,7 +706,7 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
                       generateBranch(endX, endY, angleRad + da, childLen, nextWidth, depth - 1);
                   }
               };
-              let startX = abs.innerRadius; let startY = 0; let startDepth = abs.recursionDepth || 4; let currentWidth = abs.thickness;
+              let startX = abs.innerRadius; let startY = 0; let startDepth = abs.recursionDepth || 4; let currentWidth = profileThickness;
               if (effectiveTrunk > 0) {
                   const trunkEnd = startX + effectiveTrunk;
                   if (maxRSq === Infinity || (startX*startX <= maxRSq)) { const trunkEndWidth = currentWidth; polygons.push(`M ${startX} ${currentWidth/2} L ${trunkEnd} ${trunkEndWidth/2} L ${trunkEnd} ${-trunkEndWidth/2} L ${startX} ${-currentWidth/2} Z`); }
@@ -724,8 +726,7 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
                   generateBranch(startX, startY, da, len, currentWidth, startDepth);
               }
               const angleStep = 360 / abs.arms; const arms = [];
-              // Calculate total stroke weight (global + abstract thickness) to match 3D rendering
-              const strokeWidth = (config.globalStrokeWeight || 0) + (abs.thickness || 0);
+              const strokeWidth = outlineStrokeWidth;
               for(let i=0; i<abs.arms; i++) {
                   const angle = i * angleStep + abs.rotationOffset;
                   arms.push(<g key={`fract-arm-${i}`} transform={`rotate(${angle}) translate(0, ${abs.mirrorOffset/2})`}>{polygons.map((d, idx) => (<path key={idx} d={d} fill={color} stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" strokeLinecap="round" />))}</g>);
@@ -741,13 +742,12 @@ const SnowflakePreview: React.FC<SnowflakePreviewProps> = ({
               else if (abs.type === 'line') { y = 0; }
               points.push({x, y});
           }
-          lineD += `M ${points[0].x} ${points[0].y + abs.thickness/2} `;
-          for(let i=1; i<points.length; i++) lineD += `L ${points[i].x} ${points[i].y + abs.thickness/2} `;
-          for(let i=points.length-1; i>=0; i--) lineD += `L ${points[i].x} ${points[i].y - abs.thickness/2} `;
+          lineD += `M ${points[0].x} ${points[0].y + profileThickness/2} `;
+          for(let i=1; i<points.length; i++) lineD += `L ${points[i].x} ${points[i].y + profileThickness/2} `;
+          for(let i=points.length-1; i>=0; i--) lineD += `L ${points[i].x} ${points[i].y - profileThickness/2} `;
           lineD += "Z";
           const angleStep = 360 / abs.arms; const arms = [];
-          // Calculate total stroke weight (global + abstract thickness) to match 3D rendering
-          const strokeWidth = (config.globalStrokeWeight || 0) + (abs.thickness || 0);
+          const strokeWidth = outlineStrokeWidth;
           for(let i=0; i<abs.arms; i++) {
               const angle = i * angleStep + abs.rotationOffset;
               arms.push(<g key={`abs-arm-${i}`} transform={`rotate(${angle}) translate(0, ${abs.mirrorOffset/2})`}><path d={lineD} fill={color} stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" strokeLinecap="round" /></g>);

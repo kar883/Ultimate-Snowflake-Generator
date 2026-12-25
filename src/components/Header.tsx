@@ -61,7 +61,7 @@ const Header: React.FC<HeaderProps> = ({
   onSaveAsDefault,
   onRestoreFactoryDefaults,
   onClearDesignCaches,
-  appVersion = '1.2.2',
+  appVersion = '1.2.3',
   language = 'en',
   onLanguageChange,
   showTooltips,

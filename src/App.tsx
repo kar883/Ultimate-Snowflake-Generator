@@ -64,7 +64,7 @@ import { clearSlotCache } from './slotGeometryCache';
 import { improvedSlotCutCache } from './improvedSlotCache';
 
 const MAX_HISTORY = 50;
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.2.3';
 const hubFilletInfoCache = new Map<string, { applied: number; by: 'depth' | 'wall' | null }>();
 const APP_DEBUG = false;
 // Bump when mesh generation logic changes (slot geometry, CSG sequencing, etc.)
@@ -5440,6 +5440,8 @@ const App: React.FC = () => {
       const layerGeometries: THREE_ACTUAL.BufferGeometry[] = [];
       const scaleIndependentGeometries = new Set<THREE_ACTUAL.BufferGeometry>();
       const layerShapeInstances: ShapeInstance2D[] = [];
+      const abstractShapeInstances: ShapeInstance2D[] = [];
+      const abstractGeometries = new Set<THREE_ACTUAL.BufferGeometry>();
       const crystalShapes = new Set<THREE_ACTUAL.Shape>();
       let crystalGeometry: THREE_ACTUAL.BufferGeometry | null = null;
       const enabledCrystals = getLayerCrystals(layer).filter(crystal => crystal.enabled);
@@ -5453,6 +5455,21 @@ const App: React.FC = () => {
         shapes.forEach((shape) => {
           layerShapeInstances.push({ shape, transform: transform.clone(), strokeWidth, scaleWithPlane });
         });
+      };
+      const addAbstractShapeInstances = (
+        shapes: THREE_ACTUAL.Shape[],
+        transform: THREE_ACTUAL.Matrix3,
+        strokeWidth = 0,
+        slotShapes = shapes
+      ) => {
+        shapes.forEach((shape) => {
+          abstractShapeInstances.push({ shape, transform: transform.clone(), strokeWidth });
+        });
+        addShapeInstances(slotShapes, transform, strokeWidth);
+      };
+      const addAbstractGeometry = (geometry: THREE_ACTUAL.BufferGeometry) => {
+        abstractGeometries.add(geometry);
+        layerGeometries.push(geometry);
       };
 
         const processTextGroup = async (textGroup: TextGroupConfig) => {
@@ -5898,9 +5915,9 @@ const App: React.FC = () => {
                              const absInst = fractalGeo.clone();
                              absInst.translate(0, abs.mirrorOffset/2, centerZOffset);
                              absInst.rotateZ(angle);
-                             layerGeometries.push(absInst);
+                             addAbstractGeometry(absInst);
 
-                             addShapeInstances(
+                             addAbstractShapeInstances(
                                shapes,
                                composeMatrix2D(
                                  makeTranslationMatrix2D(0, abs.mirrorOffset / 2),
@@ -5914,9 +5931,9 @@ const App: React.FC = () => {
                                  mir.scale(1, -1, 1);
                                  mir.translate(0, -abs.mirrorOffset/2, centerZOffset);
                                  mir.rotateZ(angle);
-                                 layerGeometries.push(mir);
+                                 addAbstractGeometry(mir);
 
-                                 addShapeInstances(
+                                 addAbstractShapeInstances(
                                    shapes,
                                    composeMatrix2D(
                                      makeScaleMatrix2D(1, -1),
@@ -5999,30 +6016,32 @@ const App: React.FC = () => {
                      const absInst = normalGeo.clone();
                      absInst.translate(0, abs.mirrorOffset/2, centerZOffset);
                      absInst.rotateZ(angle);
-                     layerGeometries.push(absInst);
+                     addAbstractGeometry(absInst);
 
-                     addShapeInstances(
-                       unionNormalShapes,
+                     addAbstractShapeInstances(
+                       [normalShape],
                        composeMatrix2D(
                          makeTranslationMatrix2D(0, abs.mirrorOffset / 2),
                          makeRotationMatrix2D(angle)
                        ),
-                       abstractStrokeWeight
+                       abstractStrokeWeight,
+                       unionNormalShapes
                      );
 
                      if (abs.mirrorEnabled && mirroredGeo.attributes.position?.count > 0) {
                          const mir = mirroredGeo.clone();
                          mir.translate(0, -abs.mirrorOffset/2, centerZOffset);
                          mir.rotateZ(angle);
-                         layerGeometries.push(mir);
+                         addAbstractGeometry(mir);
 
-                         addShapeInstances(
-                           unionMirroredShapes,
+                         addAbstractShapeInstances(
+                           [mirroredShape],
                            composeMatrix2D(
                              makeTranslationMatrix2D(0, -abs.mirrorOffset / 2),
                              makeRotationMatrix2D(angle)
                            ),
-                           abstractStrokeWeight
+                           abstractStrokeWeight,
+                           unionMirroredShapes
                          );
                      }
                  }
@@ -6219,6 +6238,42 @@ const App: React.FC = () => {
           0,
           false,
         );
+      }
+
+      if (!config.slotEnabled && abstractGeometries.size > 0 && abstractShapeInstances.length > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        const unionedAbstractGeometry = await manifoldUnionAndExtrudeShapeInstances(
+          abstractShapeInstances,
+          effectiveDepth,
+          qualityToUse === 'low' ? 12 : qualityToUse === 'med' ? 16 : 24,
+          {
+            bevelEnabled: config.bevelEnabled,
+            bevelSize: bevelPerSide,
+            bevelSegments: Math.max(1, extrudeSettings.bevelSegments),
+            chamfer: config.bevelType === 'chamfer',
+            minRefineEdgeLength: qualityToUse === 'low' ? 0.8 : qualityToUse === 'med' ? 0.55 : 0.35,
+          },
+        );
+        if (!config.bevelEnabled || bevelPerSide <= 1e-5) {
+          unionedAbstractGeometry.translate(0, 0, -Math.max(0.01, effectiveDepth) / 2);
+        }
+        const abstractGeometry = unionedAbstractGeometry.index
+          ? unionedAbstractGeometry.toNonIndexed()
+          : unionedAbstractGeometry;
+        if (abstractGeometry !== unionedAbstractGeometry) unionedAbstractGeometry.dispose();
+        abstractGeometry.computeVertexNormals();
+        abstractGeometry.setAttribute(
+          'uv',
+          new THREE_ACTUAL.Float32BufferAttribute(new Float32Array(abstractGeometry.attributes.position.count * 2), 2)
+        );
+        for (let index = layerGeometries.length - 1; index >= 0; index--) {
+          const geometry = layerGeometries[index];
+          if (geometry && abstractGeometries.has(geometry)) {
+            geometry.dispose();
+            layerGeometries.splice(index, 1);
+          }
+        }
+        layerGeometries.push(abstractGeometry);
       }
 
       await updateProgress();
